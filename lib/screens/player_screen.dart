@@ -965,17 +965,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         DeviceOrientation.landscapeRight,
       ];
 
-  /// 全屏时请求的横屏方向。
-  ///
-  /// iPhone Duo 只请求机身顶部朝右的那一个（Flutter 的 landscapeLeft 即
-  /// iOS 的 UIInterfaceOrientationLandscapeLeft，「主屏幕键在左」）：状态区
-  /// 所在的竖栏落在右侧，操作栏跟着在最右边，与内屏横放时一致。两个方向
-  /// 都放开时系统会挑顶部朝左的那个，竖栏和操作栏就到了左边。
-  /// 其他设备没有竖栏，两个方向都可以。
-  List<DeviceOrientation> get _fullscreenOrientations => _isDuo
-      ? const <DeviceOrientation>[DeviceOrientation.landscapeLeft]
-      : _landscapeOrientations;
-
   /// 窗口是否手机大小：只决定排版疏密（竖屏紧凑控制栏、胶囊右栏、下一集
   /// 面板），不决定有哪些功能。
   ///
@@ -3363,7 +3352,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           screenRotationTurns.value = 1;
         }
       } else {
-        orientationPolicy.request(_fullscreenOrientations);
+        orientationPolicy.request(_landscapeOrientations);
       }
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       // 进入全屏即开始计时，播放中 2 秒后收起控制层。

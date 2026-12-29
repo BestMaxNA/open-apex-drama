@@ -80,10 +80,11 @@ class _TwoSeasonCatalog extends MockCatalogRepository {
 /// 播放页在 iPhone Duo 上的分栏、立放与播放连续性。
 ///
 /// 折叠状态经 ApexApp 同款的 [FoldableScope] 注入，弹层避痕一并生效。
-/// 机身顶部（状态区、摄像头）朝右的横屏方向。Flutter 的 landscapeLeft 对应
-/// iOS 的 UIInterfaceOrientationLandscapeLeft，即「主屏幕键在左」。
-const List<Object?> _stripOnRight = <Object?>[
+/// 全屏请求的横屏方向：两个都放开，由系统按机身朝向挑，用户把手机转过去
+/// 就跟着翻。真机上从竖握进全屏落在机身顶部朝左的那个（音量键朝上）。
+const List<Object?> _bothLandscapes = <Object?>[
   'DeviceOrientation.landscapeLeft',
+  'DeviceOrientation.landscapeRight',
 ];
 
 void main() {
@@ -490,7 +491,7 @@ void main() {
     expect(orientationCalls, isEmpty);
     resize(tester, _outerLandscape);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(orientationCalls.last, _stripOnRight);
+    expect(orientationCalls.last, _bothLandscapes);
     await close(tester);
   });
 
@@ -517,10 +518,10 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     resize(tester, _outerLandscape);
     await tester.pump(const Duration(milliseconds: 500));
-    // 只请求机身顶部朝右的那个横屏方向：状态区所在的竖栏落在右侧，操作栏
-    // 跟着在最右边，与内屏横放时一致。两个方向都放开时系统会挑顶部朝左
-    // 的那个，竖栏和操作栏就跑到了左边。
-    expect(orientationCalls.last, _stripOnRight);
+    // 两个横屏方向都放开。曾经只放开机身顶部朝右的那个，为的是让竖栏里的
+    // 操作栏落在右边；真机上那个方向音量键朝下、不好按。现在全屏时操作栏
+    // 叠在画面上、恒在右侧，与竖栏在哪边无关，不必再限定方向。
+    expect(orientationCalls.last, _bothLandscapes);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     resize(tester, _outerPortrait);
     await tester.pump(const Duration(milliseconds: 500));
