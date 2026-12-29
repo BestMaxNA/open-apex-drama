@@ -257,12 +257,14 @@ void main() {
           reason: '${entry.key} 压在折痕上：$r',
         );
       }
-      expect(tester.getRect(panelColumn).right, 951 - _strip);
+      expect(tester.getRect(panelColumn).right, 951, reason: '面板一直到窗口外沿');
+      final Rect share = tester.getRect(find.text('分享'));
       expect(
-        tester.getRect(find.text('分享')).left,
-        greaterThanOrEqualTo(951 - _strip),
-        reason: '分栏时操作栏仍在竖栏',
+        share.left,
+        greaterThanOrEqualTo(951 / 2 - 20 - _strip),
+        reason: '分栏时操作栏在画面右侧那一列',
       );
+      expect(share.right, lessThanOrEqualTo(951 / 2 - 20), reason: '不进折痕');
       await close(tester);
     });
 
@@ -273,7 +275,8 @@ void main() {
       final List<Rect> flat = targets(tester).values.toList();
       final Set<String> tips = _tooltips(tester);
       await setFold(tester, HingeStatus.partiallyOpen);
-      expect(targets(tester), hasLength(flat.length));
+      // 半折时画面窄，底部控制行收起音量条（Slider），按键一个不少。
+      expect(targets(tester), hasLength(flat.length - 1));
       expect(_tooltips(tester), tips);
       await close(tester);
     });
@@ -599,12 +602,15 @@ void main() {
   });
 
   group('竖栏操作栏', () {
-    for (final (String name, Size size) in <(String, Size)>[
-      ('外屏竖向', _outerPortrait),
-      ('外屏横向', _outerLandscape),
-      ('内屏横向', _innerLandscape),
-    ]) {
-      testWidgets('$name：全部条目在竖栏内、状态区下方', (WidgetTester tester) async {
+    // 内屏横向未全屏时信息面板盖住了竖栏，操作栏整列挪到画面右侧（面板占
+    // 窗口的 37% = 352pt），上下位置不变。
+    for (final (String name, Size size, double inset)
+        in <(String, Size, double)>[
+          ('外屏竖向', _outerPortrait, 0),
+          ('外屏横向', _outerLandscape, 0),
+          ('内屏横向', _innerLandscape, 352),
+        ]) {
+      testWidgets('$name：全部条目在操作栏那一列内、状态区下方', (WidgetTester tester) async {
         await pumpPlayer(tester, size);
         final Finder items = find.descendant(
           of: find.byType(PlayerStripRail),
@@ -613,7 +619,8 @@ void main() {
         expect(items, findsNWidgets(4), reason: '各姿态同一组条目');
         for (int i = 0; i < items.evaluate().length; i++) {
           final Rect r = tester.getRect(items.at(i));
-          expect(r.left, greaterThanOrEqualTo(size.width - _strip));
+          expect(r.left, greaterThanOrEqualTo(size.width - inset - _strip));
+          expect(r.right, lessThanOrEqualTo(size.width - inset));
           expect(r.top, greaterThanOrEqualTo(170));
           expect(r.bottom, lessThanOrEqualTo(size.height));
         }

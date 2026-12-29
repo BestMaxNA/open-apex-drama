@@ -278,9 +278,13 @@ void main() {
       const double creaseLeft = 951 / 2 - 20;
       const double creaseRight = 951 / 2 + 20;
       final Rect grid = tester.getRect(panelColumn);
-      expect(grid.left, _strip, reason: '面板紧贴竖栏，没有多缩进一次');
+      expect(grid.left, 0, reason: '面板一直到窗口外沿，盖住竖栏那一条');
       expect(grid.right, creaseLeft);
-      expect(tester.getRect(video).left, creaseRight);
+      expect(
+        tester.getRect(video).left,
+        creaseRight + _strip,
+        reason: '画面旁边留一列给操作栏',
+      );
       expect(tester.getRect(video).right, 951);
 
       final Map<String, Rect> rects = targets(tester);
@@ -298,10 +302,16 @@ void main() {
       final Rect fullscreen = tester.getRect(
         find.byTooltip('全屏').hitTestable(),
       );
-      expect(fullscreen.left, greaterThanOrEqualTo(creaseRight));
+      expect(fullscreen.left, greaterThanOrEqualTo(creaseRight + _strip));
       expect(fullscreen.right, lessThanOrEqualTo(951));
+      expect(railRects(tester), hasLength(4));
       for (final Rect r in railRects(tester)) {
-        expect(r.right, lessThanOrEqualTo(_strip), reason: '操作栏在左侧竖栏');
+        expect(r.left, greaterThanOrEqualTo(creaseRight), reason: '不进折痕');
+        expect(
+          r.right,
+          lessThanOrEqualTo(creaseRight + _strip),
+          reason: '操作栏在画面挨着面板的那一列',
+        );
       }
       await close(tester);
     });
@@ -402,7 +412,7 @@ void main() {
     }
   });
 
-  testWidgets('分栏时竖滑按画面窗格分左右：左半亮度、右半音量', (WidgetTester tester) async {
+  testWidgets('分栏时竖滑按画面分左右：左半亮度、右半音量', (WidgetTester tester) async {
     const MethodChannel screen = MethodChannel('apexduanju/screen');
     final TestDefaultBinaryMessenger messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -414,10 +424,13 @@ void main() {
     for (final _Strip strip in <_Strip>[_Strip.right, _Strip.left]) {
       await pumpPlayer(tester, _innerLandscape, strip: strip);
       await videoSize(tester, 1080, 1920);
-      // 展平时画面窗格宽 550pt，竖栏在左时在面板右侧。
-      final double paneLeft = strip == _Strip.left ? _strip + 951 / 3 : 0;
+      // 展平时画面宽 515pt；竖栏在左时面板（352）和操作栏那一列在它左边。
+      final double paneLeft = strip == _Strip.left ? 352 + _strip : 0;
+      // 中线在画面正中（257.5），不是连操作栏那一列一起算的窗格正中。
       for (final (double x, String hud) in <(double, String)>[
         (100, '亮度'),
+        (250, '亮度'),
+        (265, '音量'),
         (360, '音量'),
       ]) {
         final TestGesture gesture = await tester.startGesture(
@@ -569,13 +582,14 @@ void main() {
       await close(tester);
     });
 
-    // 内屏横向非全屏时竖栏内侧还有信息面板，画面再让出窗口的三分之一。
+    // 内屏横向非全屏时信息面板占窗口的 37%（352pt）、盖住竖栏，操作栏那
+    // 一列挪到画面旁边：画面让出面板再让出这一列。
     for (final (String name, Size size, double panelWidth)
         in <(String, Size, double)>[
           ('外屏横向', _outerLandscape, 0),
-          ('内屏横向', _innerLandscape, 951 / 3),
+          ('内屏横向', _innerLandscape, 352),
         ]) {
-      testWidgets('$name · 横屏片源：非全屏时画面不进竖栏', (WidgetTester tester) async {
+      testWidgets('$name · 横屏片源：非全屏时画面不进操作栏那一列', (WidgetTester tester) async {
         await pumpPlayer(tester, size);
         await videoSize(tester, 1920, 1080);
         expect(tester.getRect(video).right, size.width - _strip - panelWidth);
@@ -600,7 +614,7 @@ void main() {
       );
       expect(tester.getRect(video).right, 951 - _strip);
       await toggleFullscreen(tester);
-      expect(tester.getRect(video).right, 951 - _strip - 951 / 3);
+      expect(tester.getRect(video).right, 951 - _strip - 352);
       expect(tester.state(video), same(state), reason: '只改留边，不重挂');
       await close(tester);
     });
@@ -658,7 +672,12 @@ void main() {
       await showControls(tester, const Offset(150, 330));
       const double left = (951 - 64) / 2;
       const double right = (951 + 64) / 2;
-      expect(tester.getRect(video).right, left);
+      expect(tester.getRect(video).right, left - _strip);
+      expect(tester.takeException(), isNull, reason: '窄窗格里控制行不溢出');
+      for (final Rect r in railRects(tester)) {
+        expect(r.left, greaterThanOrEqualTo(left - _strip));
+        expect(r.right, lessThanOrEqualTo(left));
+      }
       expect(tester.getRect(panelColumn).left, right);
       for (final MapEntry<String, Rect> entry in targets(tester).entries) {
         final Rect r = entry.value;

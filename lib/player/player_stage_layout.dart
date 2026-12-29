@@ -5,7 +5,8 @@ enum PlayerStageMode {
   /// 画面与控制层铺满窗口（所有平台的常态）。
   single,
 
-  /// Duo 内屏横向、未全屏：一侧画面、一侧信息面板（剧集信息 + 选集）。
+  /// Duo 内屏横向、未全屏：一侧画面（连同操作栏那一列）、一侧信息面板
+  /// （剧集信息 + 选集）。
   split,
 
   /// Duo 内屏竖向半折立在桌上：上半画面、下半控件。
@@ -17,8 +18,12 @@ enum PlayerStageMode {
 /// 内屏横向分栏有两种宽度，树形相同、只差约束：
 /// - 半折：两栏各让到折痕一边，折痕让位带里不放任何东西；
 /// - 展平：默认同样按折痕对半分（看剧流）。播放页给了 [panelFraction]，
-///   改成 画面 | 信息面板（窗口宽的这个比例）| 竖栏——HIG 里备忘录的
-///   做法：展平时次栏窄，半折时两栏等宽。
+///   面板改占窗口宽的这个比例——HIG 里备忘录的做法：展平时次栏窄，
+///   半折时两栏等宽。
+/// 面板在竖栏那一侧，一直到窗口外沿（盖住竖栏那一条，状态区那个角由面板
+/// 自己让开）。操作栏于是没有竖栏可待，改放在画面窗格里挨着面板的一列
+/// （[railRect]，与竖栏同宽），画面在窗格剩下的宽度里适配——和全屏时
+/// 「画面 | 竖栏」是同一种关系，只是整体往里挪了一个面板的宽度。
 /// 分不分栏只看窗口与全屏态，不看片源横竖——片源尺寸晚到、切集时归零，
 /// 排版都不跟着跳。
 ///
@@ -39,8 +44,8 @@ class PlayerStageLayout {
   });
 
   /// [flatPanelFraction]：展平时面板占窗口宽度的比例，不给则展平时也按
-  /// 折痕对半分。[stripWidth] 是竖栏的宽度（没有竖栏传 0），面板按比例
-  /// 占位时画面要连它一起让开。
+  /// 折痕对半分。[stripWidth] 是竖栏的宽度（没有竖栏传 0），也是分栏时
+  /// 操作栏那一列的宽度。
   factory PlayerStageLayout.resolve({
     required Size window,
     required bool duo,
@@ -53,7 +58,11 @@ class PlayerStageLayout {
     Iterable<Rect> foldRegions = const <Rect>[],
   }) {
     if (!duo || window.shortestSide < 600) {
-      return PlayerStageLayout(window: window);
+      return PlayerStageLayout(
+        window: window,
+        stripOnLeft: stripOnLeft,
+        stripWidth: stripWidth,
+      );
     }
     final bool landscape = window.width > window.height;
     // 让位带沿折叠方向的起止；只认方向相符且穿过窗口正中的区域，旋转前
@@ -77,6 +86,8 @@ class PlayerStageLayout {
         mode: partiallyFolded
             ? PlayerStageMode.tabletop
             : PlayerStageMode.single,
+        stripOnLeft: stripOnLeft,
+        stripWidth: stripWidth,
         creaseStart: start,
         creaseEnd: end,
       );
@@ -99,8 +110,8 @@ class PlayerStageLayout {
   /// 折痕两侧各让开的距离（division 区域默认按 40pt 宽）。
   static const double creaseMargin = 20;
 
-  /// 播放页展平时信息面板占窗口宽度的比例。
-  static const double infoPanelFraction = 1 / 3;
+  /// 播放页展平时信息面板占窗口宽度的比例（画面窗格占其余 63%）。
+  static const double infoPanelFraction = 0.37;
 
   final Size window;
   final PlayerStageMode mode;
@@ -112,10 +123,11 @@ class PlayerStageLayout {
   /// 画面始终在另一侧，相对硬件的位置不变。
   final bool stripOnLeft;
 
-  /// 竖栏的宽度；没有竖栏为 0。
+  /// 竖栏的宽度；没有竖栏为 0。分栏时操作栏那一列也是这么宽，操作栏在
+  /// 两处看起来才一模一样。
   final double stripWidth;
 
-  /// 分栏时面板内容占窗口宽度的比例；为空表示按折痕对半分。
+  /// 分栏时面板占窗口宽度的比例；为空表示按折痕对半分。
   final double? panelFraction;
 
   /// 折痕让位带的起止，沿折叠方向量（横向窗口是 x，竖向是 y）；为空时
@@ -133,16 +145,16 @@ class PlayerStageLayout {
   /// 折痕让位带的宽度。
   double get creaseWidth => _end - _start;
 
-  /// 面板按比例占位时，画面要让出的宽度：面板加竖栏。
+  /// 面板按比例占位时的宽度，取整到整点，窗格的分界落在像素上。
   double? get _panelSide {
     final double? fraction = panelFraction;
-    return fraction == null ? null : stripWidth + window.width * fraction;
+    return fraction == null ? null : (window.width * fraction).roundToDouble();
   }
 
   /// 画面窗格左侧让出的宽度：竖栏在左时画面换到折痕（或面板）右侧。
   double get stageLeft => split && stripOnLeft ? _panelSide ?? _end : 0;
 
-  /// 画面窗格右侧让出的宽度：让到折痕左沿，或让出面板与竖栏。
+  /// 画面窗格右侧让出的宽度：让到折痕左沿，或让出面板。
   double get stageRight =>
       split && !stripOnLeft ? _panelSide ?? window.width - _start : 0;
 
@@ -152,25 +164,35 @@ class PlayerStageLayout {
   /// 画面窗格在窗口里的位置。
   Rect get stageRect => Offset(stageLeft, 0) & stage;
 
-  /// 面板内容与画面窗格之间空出的宽度：按折痕分时是折痕让位带，按比例
-  /// 占位时两者紧挨着。
+  /// 面板与画面窗格之间空出的宽度：按折痕分时是折痕让位带，按比例占位
+  /// 时两者紧挨着。
   double get panelGap => split && panelFraction == null ? creaseWidth : 0;
 
-  /// 面板内容在窗口里的位置（不含竖栏与折痕让位带）；不分栏时为空。
+  /// 面板在窗口里的位置：从画面窗格（半折时是折痕让位带）一直到竖栏那
+  /// 一侧的窗口外沿；不分栏时为空。
   Rect get panelRect {
     if (!split) {
       return Rect.zero;
     }
     final Rect pane = stageRect;
     return stripOnLeft
-        ? Rect.fromLTRB(stripWidth, 0, pane.left - panelGap, window.height)
-        : Rect.fromLTRB(
-            pane.right + panelGap,
-            0,
-            window.width - stripWidth,
-            window.height,
-          );
+        ? Rect.fromLTRB(0, 0, pane.left - panelGap, window.height)
+        : Rect.fromLTRB(pane.right + panelGap, 0, window.width, window.height);
   }
+
+  /// 操作栏那一列离竖栏一侧窗口外沿的距离：不分栏时为 0（就是竖栏本身），
+  /// 分栏时往里挪到画面窗格挨着面板的那一边。
+  double get stripInset => stripOnLeft ? stageLeft : stageRight;
+
+  /// 操作栏那一列在窗口里的位置；没有竖栏时宽度为 0。
+  Rect get railRect => stripOnLeft
+      ? Rect.fromLTWH(stripInset, 0, stripWidth, window.height)
+      : Rect.fromLTWH(
+          window.width - stripInset - stripWidth,
+          0,
+          stripWidth,
+          window.height,
+        );
 
   /// 画面底部让出的高度：立放时画面只占折痕以上。
   double get videoBottom => tabletop ? window.height - _start : 0;
