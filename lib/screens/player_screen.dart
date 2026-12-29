@@ -56,6 +56,7 @@ import '../widgets/danmaku_layer.dart';
 import '../widgets/danmaku_settings.dart';
 import '../widgets/duo_layout.dart';
 import '../widgets/app_icon_button.dart';
+import '../widgets/edge_swipe_back.dart';
 import '../widgets/player_action_rail.dart';
 import '../widgets/player_actions_sheet.dart';
 import '../widgets/player_info_panel.dart';
@@ -3687,11 +3688,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     Widget child, {
     required Widget? strip,
   }) => _isIosPlatform
-      ? PlayerStage(
-          layout: layout,
-          panel: layout.split ? _buildEpisodePanel(layout) : null,
-          strip: strip,
-          child: child,
+      // 非全屏时左边缘右滑返回上一页：播放页是淡入路由，没有系统的边缘
+      // 返回，不加这一层的话整个画面的横滑都是拖动调进度。全屏时不加，
+      // 边缘起手的横滑照旧调进度；锁定与小窗时也不加。
+      ? EdgeSwipeBack(
+          enabled: !_isFullscreen && !_controlsLocked && !_miniPlayer,
+          onBack: () => unawaited(Navigator.of(context).maybePop()),
+          child: PlayerStage(
+            layout: layout,
+            panel: layout.split ? _buildEpisodePanel(layout) : null,
+            strip: strip,
+            child: child,
+          ),
         )
       : child;
 
