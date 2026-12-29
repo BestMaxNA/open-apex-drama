@@ -21,10 +21,15 @@ import UIKit
   }
 
   private func registerScreenChannel(_ engineBridge: FlutterImplicitEngineBridge) {
-    let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ApexScreenBrightness")
+    // registrar(forPlugin:) 返回可选值，messenger 是方法而非属性。
+    guard let registrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: "ApexScreenBrightness")
+    else {
+      return
+    }
     let channel = FlutterMethodChannel(
       name: "apexduanju/screen",
-      binaryMessenger: registrar.messenger)
+      binaryMessenger: registrar.messenger())
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else {
         result(FlutterMethodNotImplemented)
