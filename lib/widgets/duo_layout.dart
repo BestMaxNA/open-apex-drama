@@ -102,6 +102,30 @@ class DuoPose {
   );
 }
 
+/// 铺到竖栏底下的内容（播放页的信息面板）要让开的那个角：竖栏顶部归
+/// 系统的高度 [top]（状态栏 / 灵动岛，数据没到时按最大高度），以及底部
+/// 要垫出的高度 [bottom]（主屏幕指示条；反向横屏时状态区在竖栏底部，垫到
+/// 它之上）。判定沿用 [duoStripInsets]，只是不含它给竖栏控件留的边距。
+({double top, double bottom}) duoStripCorner(
+  Size window,
+  DuoPose pose,
+  List<ReservedRegion> regions, {
+  double bottomInset = 0,
+}) {
+  final ({double top, double bottom}) insets = duoStripInsets(
+    window,
+    pose,
+    regions,
+    bottomInset: bottomInset,
+  );
+  return (
+    top: insets.top > _kStripEdgeMargin ? insets.top : 0,
+    bottom: insets.bottom > math.max(_kStripEdgeMargin, bottomInset)
+        ? insets.bottom
+        : bottomInset,
+  );
+}
+
 /// 竖栏容器：放进铺满窗口的 [Stack]，自动贴到正确的一侧并避开状态区。
 class DuoStrip extends StatelessWidget {
   const DuoStrip({
@@ -109,10 +133,15 @@ class DuoStrip extends StatelessWidget {
     required this.pose,
     required this.child,
     this.alignment = Alignment.topCenter,
+    this.inset = 0,
   });
 
   final DuoPose pose;
   final Widget child;
+
+  /// 离竖栏一侧窗口外沿的距离。平时为 0；播放页分栏时面板盖住了竖栏，
+  /// 操作栏整列往里挪到画面旁边，上下的让位不变，看起来与在竖栏里一样。
+  final double inset;
 
   /// HIG：返回等导航控件在竖栏顶部，标签栏贴底。
   final Alignment alignment;
@@ -148,8 +177,8 @@ class DuoStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final ({double top, double bottom}) insets = insetsOf(context, pose);
     return Positioned(
-      left: pose.onLeft ? 0 : null,
-      right: pose.onLeft ? null : 0,
+      left: pose.onLeft ? inset : null,
+      right: pose.onLeft ? null : inset,
       top: insets.top,
       bottom: insets.bottom,
       width: pose.stripWidth,

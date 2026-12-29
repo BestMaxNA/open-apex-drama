@@ -907,13 +907,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// 画面在画面窗格里的留边；iOS 之外恒为零。
   ///
-  /// 立放时底部让到折痕以上。竖栏姿态的单画面让开竖栏：画面按安全宽度
-  /// 适配，不压在状态区和操作栏底下，深色底仍铺满整窗。分栏时竖栏不在
-  /// 画面窗格里，无需让。
+  /// 立放时底部让到折痕以上。竖栏姿态让开操作栏那一列：画面按安全宽度
+  /// 适配，不压在状态区和操作栏底下，深色底仍铺满整个窗格。不分栏时那
+  /// 一列就是竖栏；分栏时是画面窗格挨着面板的一边，同样宽、在同一侧。
   EdgeInsets _pictureInsets(PlayerStageLayout layout) {
-    final DuoPose? pose = layout.split || _pictureFullBleed
-        ? null
-        : DuoPose.of(context);
+    final DuoPose? pose = _pictureFullBleed ? null : DuoPose.of(context);
     return EdgeInsets.only(
       left: pose != null && pose.onLeft ? pose.stripWidth : 0,
       right: pose != null && !pose.onLeft ? pose.stripWidth : 0,
@@ -3649,25 +3647,43 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   ///
   /// 面板只在这一个姿态出现，里面没有独占的功能：选集在其它姿态走弹层，
   /// 剧集信息在详情页。
-  Widget _buildEpisodePanel(PlayerStageLayout layout) => _EpisodeSheet(
-    episodes: _episodes,
-    current: _episode,
-    seasonsFuture: _panelSeasons,
-    currentSeriesId: _seriesId,
-    loadEpisodes: (String seriesId) =>
-        ref.read(playbackRepositoryProvider).episodes(seriesId),
-    onPicked: (_EpisodePick picked) =>
-        unawaited(_applyEpisodePick(picked, _panelSeasons)),
-    header: PlayerInfoHeader(
-      drama: _activeDrama,
-      episodeCount: _episodeCount,
-      synopsisExpanded: _synopsisExpanded,
-      onToggleSynopsis: () =>
-          setState(() => _synopsisExpanded = !_synopsisExpanded),
-      onCollapse: () => setState(() => _episodePanelOpen = false),
-      panelOnLeft: layout.stripOnLeft,
-    ),
-  );
+  ///
+  /// 面板一直铺到窗口外沿、盖住竖栏那一条，所以它自己让开竖栏顶部归
+  /// 系统的那个角，并在末尾垫出底部的高度（见 [duoStripCorner]）。
+  Widget _buildEpisodePanel(PlayerStageLayout layout) {
+    final DuoPose? pose = DuoPose.of(context);
+    final double bottomInset = MediaQuery.paddingOf(context).bottom;
+    final ({double top, double bottom}) corner = pose == null
+        ? (top: 0, bottom: bottomInset)
+        : duoStripCorner(
+            layout.window,
+            pose,
+            DuoMediaQuery.regionsOf(context),
+            bottomInset: bottomInset,
+          );
+    return _EpisodeSheet(
+      episodes: _episodes,
+      current: _episode,
+      seasonsFuture: _panelSeasons,
+      currentSeriesId: _seriesId,
+      loadEpisodes: (String seriesId) =>
+          ref.read(playbackRepositoryProvider).episodes(seriesId),
+      onPicked: (_EpisodePick picked) =>
+          unawaited(_applyEpisodePick(picked, _panelSeasons)),
+      bottomInset: corner.bottom,
+      header: PlayerInfoHeader(
+        drama: _activeDrama,
+        episodeCount: _episodeCount,
+        synopsisExpanded: _synopsisExpanded,
+        onToggleSynopsis: () =>
+            setState(() => _synopsisExpanded = !_synopsisExpanded),
+        onCollapse: () => setState(() => _episodePanelOpen = false),
+        panelOnLeft: layout.stripOnLeft,
+        cornerWidth: pose?.stripWidth ?? 0,
+        cornerHeight: corner.top,
+      ),
+    );
+  }
 
   /// 页面主体的外框：iOS 恒定包 [PlayerStage]，折叠前后树形不变。
   Widget _wrapStage(
@@ -3690,7 +3706,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// HIG 把底栏条目放在竖栏下段的顺序。
   ///
   /// 它在画面手势层之外，按住时要自己停掉自动隐藏计时。
-  Widget _buildStripRail(DuoPose pose, {required bool compact}) {
+  ///
+  /// [inset]：分栏时面板盖住了竖栏，整列往里挪到画面旁边（见
+  /// [PlayerStageLayout.stripInset]）；还是这一个操作栏，只是换了位置。
+  Widget _buildStripRail(
+    DuoPose pose, {
+    required bool compact,
+    required double inset,
+  }) {
     void release(PointerEvent event) {
       _activePointers.remove(event.pointer);
       _scheduleControlsHide();
@@ -3698,6 +3721,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
     return DuoStrip(
       pose: pose,
+      inset: inset,
       alignment: Alignment.bottomCenter,
       child: Listener(
         onPointerDown: (PointerDownEvent event) {
@@ -4260,10 +4284,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _adjustDragging = true;
     _adjustStartReady = false;
     _adjustDy = 0;
-    // 按画面窗格的宽度分左右：分栏时窗格只有半窗宽，按整窗算右半永远
-    // 滑不到音量。
-    final double width = _stageLayout.stage.width;
-    _adjustBrightness = adjustZoneIsBrightness(details.localPosition.dx, width);
+    // 按画面窗格分左右：分栏时窗格只有半窗宽，按整窗算右半永远滑不到
+    // 音量。分栏时窗格里还有操作栏那一列，中线取画面本身的正中。
+    final PlayerStageLayout layout = _stageLayout;
+    final Rect area = layout.split
+        ? _pictureArea(layout)
+        : Offset.zero & layout.stage;
+    _adjustBrightness = adjustZoneIsBrightness(
+      details.localPosition.dx - area.left,
+      area.width,
+    );
     if (_adjustBrightness) {
       _beginAdjustBrightness();
     } else if (_systemVolume) {
@@ -5674,7 +5704,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             body: _wrapStage(
               layout,
               strip: showRail && pose != null
-                  ? _buildStripRail(pose, compact: compactControls)
+                  ? _buildStripRail(
+                      pose,
+                      compact: compactControls,
+                      inset: layout.stripInset,
+                    )
                   : null,
               MouseRegion(
               onHover: _onMouseHover,
@@ -6740,6 +6774,7 @@ class _GlassSquareButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.iconColor,
+    this.width,
   });
 
   final IconData icon;
@@ -6749,9 +6784,13 @@ class _GlassSquareButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final Color? iconColor;
 
+  /// 横向占的宽度；null 为自然宽度（触屏上是 48pt 的点按区）。底部控制行
+  /// 放不下时据此挤紧，见 [_PlaybackProgress]。
+  final double? width;
+
   @override
   Widget build(BuildContext context) {
-    return IconButton(
+    final Widget button = IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
       icon: Icon(
@@ -6762,6 +6801,7 @@ class _GlassSquareButton extends StatelessWidget {
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 36, height: 36),
     );
+    return width == null ? button : SizedBox(width: width, child: button);
   }
 }
 
@@ -7121,8 +7161,68 @@ class _PlaybackProgress extends StatelessWidget {
   /// 竖屏底部选集条要显示的当前集与总集数（0 = 未知）。
   final int episodeNumber;
   final int episodeTotal;
+
+  /// 音量条窄到这个宽度以下就不值得留了。
+  static const double _minVolumeSlider = 40;
+
+  /// 图标键挤紧时每个最少占的宽度：按键本身的大小，再窄就叠在一起了。
+  /// Duo 半折按默认折痕宽度算出来是 40 上下（设计规范对密集工具栏的
+  /// 下限），系统报的折痕更宽时才会再往下收。
+  static const double _minButtonPitch = 36;
+
+  /// 传输键与音量之间的间隔。
+  static const double _volumeGap = 6;
+
+  /// 控制行怎么排才放得下：[slider] 留不留音量条，[pitch] 每个图标键占
+  /// 多宽（null = 自然宽度）。
+  ///
+  /// 窄窗格（Duo 内屏半折：画面旁边还要留一列给操作栏，只剩三百多点宽）
+  /// 放不下整行：先收起音量条（静音键还在，音量在竖滑手势和「播放设置」
+  /// 里），再把图标键的横向点按区从 48 往下收（见 [_minButtonPitch]），
+  /// 高度不变。按键一个不少、顺序不变——折起与展平之间控件不增不减
+  /// （HIG）。
+  ///
+  /// 只在触屏平台收：那里每个图标键占满 48pt 点按区，宽度算得准。桌面的
+  /// 点按区随主题收紧，窗口也宽，维持原样。
+  ({bool slider, double? pitch}) _fit(BuildContext context, double width) {
+    if (compact ||
+        Theme.of(context).materialTapTargetSize !=
+            MaterialTapTargetSize.padded) {
+      return (slider: true, pitch: null);
+    }
+    // 上一集 / 播放 / 下一集 / 静音 / 清晰度 / 选集 / 全屏（外加超分）可以
+    // 挤紧；旋转、小窗、老板键是外面建好传进来的，按自然宽度算。
+    final int own = 7 + (onSuperResolution == null ? 0 : 1);
+    final int passed =
+        (rotateButton == null ? 0 : 1) +
+        (miniPlayerButton == null ? 0 : 1) +
+        (bossKeyButton == null ? 0 : 1);
+    final double room =
+        width -
+        _volumeGap -
+        _RailTextAction.widthOf(context, speedLabel) -
+        passed * kMinInteractiveDimension;
+    final double natural = own * kMinInteractiveDimension;
+    if (room >= natural) {
+      return (slider: room - natural >= _minVolumeSlider, pitch: null);
+    }
+    final double pitch = room / own;
+    return (
+      slider: false,
+      pitch: pitch < _minButtonPitch ? _minButtonPitch : pitch,
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) =>
+        _buildContent(context, _fit(context, box.maxWidth)),
+  );
+
+  Widget _buildContent(
+    BuildContext context,
+    ({bool slider, double? pitch}) fit,
+  ) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -7198,6 +7298,7 @@ class _PlaybackProgress extends StatelessWidget {
                         // 已上移到顶栏，底部只留时间与进度条。
                         if (!compact) ...<Widget>[
                           _GlassSquareButton(
+                            width: fit.pitch,
                             icon: Icons.skip_previous_rounded,
                             tooltip: '上一集',
                             onPressed: onPrevious,
@@ -7215,6 +7316,8 @@ class _PlaybackProgress extends StatelessWidget {
                                   return Semantics(
                                     button: true,
                                     label: playing ? '暂停' : '播放',
+                                    child: SizedBox(
+                                    width: fit.pitch,
                                     child: IconButton(
                                       tooltip: playing ? '暂停' : '播放',
                                       focusNode: playFocusNode,
@@ -7233,22 +7336,28 @@ class _PlaybackProgress extends StatelessWidget {
                                             height: 34,
                                           ),
                                     ),
+                                    ),
                                   );
                                 },
                           ),
                           _GlassSquareButton(
+                            width: fit.pitch,
                             icon: Icons.skip_next_rounded,
                             tooltip: '下一集',
                             onPressed: onNext,
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: _volumeGap),
                           _GlassSquareButton(
+                            width: fit.pitch,
                             icon: muted
                                 ? Icons.volume_off_rounded
                                 : Icons.volume_up_rounded,
                             tooltip: muted ? '取消静音' : '静音',
                             onPressed: onToggleMute,
                           ),
+                          if (!fit.slider)
+                            const Spacer()
+                          else
                           Expanded(
                             child: Align(
                               alignment: Alignment.centerLeft,
@@ -7286,6 +7395,7 @@ class _PlaybackProgress extends StatelessWidget {
                           ),
                           if (onSuperResolution != null)
                             _GlassSquareButton(
+                              width: fit.pitch,
                               icon: Icons.auto_awesome_rounded,
                               tooltip: '超分辨率',
                               iconColor: superResolutionSelected
@@ -7298,11 +7408,13 @@ class _PlaybackProgress extends StatelessWidget {
                             onTap: onSpeed,
                           ),
                           _GlassSquareButton(
+                            width: fit.pitch,
                             icon: Icons.high_quality_rounded,
                             tooltip: '清晰度',
                             onPressed: onShowQuality,
                           ),
                           _GlassSquareButton(
+                            width: fit.pitch,
                             icon: Icons.list_rounded,
                             tooltip: '选集',
                             onPressed: onOpenEpisodes,
@@ -7311,6 +7423,7 @@ class _PlaybackProgress extends StatelessWidget {
                           ?miniPlayerButton,
                           ?bossKeyButton,
                           _GlassSquareButton(
+                            width: fit.pitch,
                             icon: isFullscreen
                                 ? Icons.fullscreen_exit_rounded
                                 : Icons.fullscreen_rounded,
@@ -7470,6 +7583,31 @@ class _RailTextAction extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
 
+  static const TextStyle _style = TextStyle(
+    fontSize: 12.5,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+  );
+
+  static TextScaler _scalerOf(BuildContext context) =>
+      MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
+
+  /// 这个按钮排出来的宽度（含两侧留白），控制行据此判断放不放得下。
+  static double widthOf(BuildContext context, String label) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: DefaultTextStyle.of(context).style.merge(_style),
+      ),
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: _scalerOf(context),
+    )..layout();
+    final double width = painter.width;
+    painter.dispose();
+    return width + 20;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -7481,15 +7619,8 @@ class _RailTextAction extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
           child: Text(
             label,
-            textScaler: MediaQuery.textScalerOf(context).clamp(
-              maxScaleFactor: 1.3,
-            ),
-            style: TextStyle(
-              fontSize: 12.5,
-              height: 1.2,
-              fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.90),
-            ),
+            textScaler: _scalerOf(context),
+            style: _style.copyWith(color: Colors.white.withValues(alpha: 0.90)),
           ),
         ),
       ),
@@ -7791,6 +7922,7 @@ class _EpisodeSheet extends StatefulWidget {
     required this.loadEpisodes,
     this.onPicked,
     this.header,
+    this.bottomInset = 0,
   });
 
   /// 非 null 表示常驻面板：选中后回调而不是 pop，并跟随播放页的当前集。
@@ -7798,6 +7930,10 @@ class _EpisodeSheet extends StatefulWidget {
 
   /// 常驻面板顶部的剧集信息，和选集排成一列一起滚动；弹层不用。
   final Widget? header;
+
+  /// 常驻面板的内容滚到窗口底边，末尾要垫出的高度（主屏幕指示条等）；
+  /// 弹层在安全区内，不用。
+  final double bottomInset;
 
   /// 当前播放季的分集（首屏直接复用，不重复请求）；为空表示还没拉回来。
   final List<EpisodeInfo> episodes;
@@ -8040,7 +8176,7 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
   Widget _buildDocked(bool sameSeason, String subtitle) {
     final Widget? header = widget.header;
     final String? hint = _bodyHint;
-    _gridBottomInset = MediaQuery.paddingOf(context).bottom;
+    _gridBottomInset = widget.bottomInset;
     return CustomScrollView(
       key: const PageStorageKey<String>('player-info-panel'),
       controller: _gridController,

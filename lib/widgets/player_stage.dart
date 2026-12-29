@@ -4,8 +4,9 @@ import '../player/player_stage_layout.dart';
 import '../theme/app_colors.dart';
 import 'duo_layout.dart' show DuoStrip;
 
-/// 播放页外框：画面窗格常驻，[panel] 按需出现在竖栏那一侧（展平时占
-/// 窗口三分之一，半折时在折痕另一边，见 [PlayerStageLayout]）。
+/// 播放页外框：画面窗格常驻，[panel] 按需出现在竖栏那一侧，一直到窗口
+/// 外沿（展平时占窗口的一部分，半折时在折痕另一边，见
+/// [PlayerStageLayout]）。
 ///
 /// [child] 与 [panel] 各自始终位于同一个树位置，折叠、展开、收起面板都
 /// 只改约束，播放器视图不会重新挂载，面板的滚动位置也留着。面板放在画面
@@ -23,8 +24,9 @@ class PlayerStage extends StatelessWidget {
   final Widget child;
   final Widget? panel;
 
-  /// 竖栏里的操作栏（[DuoStrip]），压在最上层：分栏时竖栏归面板那半边，
-  /// 放在画面窗格里够不着。
+  /// 操作栏（[DuoStrip]），压在最上层、按窗口坐标摆：不分栏时在竖栏里，
+  /// 分栏时在画面窗格挨着面板的那一列（[PlayerStageLayout.railRect]）。
+  /// 两处是树里的同一个位置，挪动不重建。
   final Widget? strip;
 
   @override
@@ -40,12 +42,17 @@ class PlayerStage extends StatelessWidget {
           left: layout.stageLeft,
           right: layout.stageRight,
           child: MediaQuery(
-            // 分栏时竖栏归面板那半边，画面窗格里没有水平安全区。
+            // 分栏时真正的竖栏归面板；画面窗格挨着面板的一边留出同样宽
+            // 的一列给操作栏，作为窗格的安全区——画面与控件照常让开它，
+            // 和不分栏时让开竖栏是同一套排法。
             data: panel == null
                 ? data
                 : data.copyWith(
                     size: layout.stage,
-                    padding: data.padding.copyWith(left: 0, right: 0),
+                    padding: data.padding.copyWith(
+                      left: mirrored ? layout.stripWidth : 0,
+                      right: mirrored ? 0 : layout.stripWidth,
+                    ),
                   ),
             child: child,
           ),
@@ -62,13 +69,13 @@ class PlayerStage extends StatelessWidget {
                   left: mirrored ? 0 : layout.panelGap,
                   right: mirrored ? layout.panelGap : 0,
                 ),
-                // 只留竖栏那一侧的安全区；画面一侧的清掉，面板才不会再
-                // 缩进一次。底部不裁：面板的内容滚到窗口底边，由它自己
-                // 在末尾垫出主屏幕指示条的高度。
+                // 面板铺满整列，连竖栏那一条：水平安全区在这里清掉，
+                // 状态区那个角由面板的内容自己绕开。底部也不裁：内容
+                // 滚到窗口底边，由面板在末尾垫出主屏幕指示条的高度。
                 child: MediaQuery.removePadding(
                   context: context,
-                  removeLeft: !mirrored,
-                  removeRight: mirrored,
+                  removeLeft: true,
+                  removeRight: true,
                   child: SafeArea(bottom: false, child: panel),
                 ),
               ),
