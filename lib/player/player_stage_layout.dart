@@ -5,8 +5,7 @@ enum PlayerStageMode {
   /// 画面与控制层铺满窗口（所有平台的常态）。
   single,
 
-  /// Duo 内屏横向、未全屏：一侧画面（连同操作栏那一列）、一侧信息面板
-  /// （剧集信息 + 选集）。
+  /// Duo 内屏横向、未全屏：一侧画面、一侧信息面板（剧集信息 + 选集）。
   split,
 
   /// Duo 内屏竖向半折立在桌上：上半画面、下半控件。
@@ -21,9 +20,8 @@ enum PlayerStageMode {
 ///   面板改占窗口宽的这个比例——HIG 里备忘录的做法：展平时次栏窄，
 ///   半折时两栏等宽。
 /// 面板在竖栏那一侧，一直到窗口外沿（盖住竖栏那一条，状态区那个角由面板
-/// 自己让开）。操作栏于是没有竖栏可待，改放在画面窗格里挨着面板的一列
-/// （[railRect]，与竖栏同宽），画面在窗格剩下的宽度里适配——和全屏时
-/// 「画面 | 竖栏」是同一种关系，只是整体往里挪了一个面板的宽度。
+/// 自己让开）。另一侧整个是画面窗格：画面用满它，操作栏压在画面上（与
+/// 全屏时同一种），窗格里不另留一列。
 /// 分不分栏只看窗口与全屏态，不看片源横竖——片源尺寸晚到、切集时归零，
 /// 排版都不跟着跳。
 ///
@@ -37,15 +35,13 @@ class PlayerStageLayout {
     this.mode = PlayerStageMode.single,
     this.canSplit = false,
     this.stripOnLeft = false,
-    this.stripWidth = 0,
     this.panelFraction,
     this.creaseStart,
     this.creaseEnd,
   });
 
   /// [flatPanelFraction]：展平时面板占窗口宽度的比例，不给则展平时也按
-  /// 折痕对半分。[stripWidth] 是竖栏的宽度（没有竖栏传 0），也是分栏时
-  /// 操作栏那一列的宽度。
+  /// 折痕对半分。
   factory PlayerStageLayout.resolve({
     required Size window,
     required bool duo,
@@ -53,16 +49,11 @@ class PlayerStageLayout {
     required bool fullscreen,
     required bool panelOpen,
     bool stripOnLeft = false,
-    double stripWidth = 0,
     double? flatPanelFraction,
     Iterable<Rect> foldRegions = const <Rect>[],
   }) {
     if (!duo || window.shortestSide < 600) {
-      return PlayerStageLayout(
-        window: window,
-        stripOnLeft: stripOnLeft,
-        stripWidth: stripWidth,
-      );
+      return PlayerStageLayout(window: window);
     }
     final bool landscape = window.width > window.height;
     // 让位带沿折叠方向的起止；只认方向相符且穿过窗口正中的区域，旋转前
@@ -86,8 +77,6 @@ class PlayerStageLayout {
         mode: partiallyFolded
             ? PlayerStageMode.tabletop
             : PlayerStageMode.single,
-        stripOnLeft: stripOnLeft,
-        stripWidth: stripWidth,
         creaseStart: start,
         creaseEnd: end,
       );
@@ -100,7 +89,6 @@ class PlayerStageLayout {
           ? PlayerStageMode.split
           : PlayerStageMode.single,
       stripOnLeft: stripOnLeft,
-      stripWidth: stripWidth,
       panelFraction: partiallyFolded ? null : flatPanelFraction,
       creaseStart: start,
       creaseEnd: end,
@@ -122,10 +110,6 @@ class PlayerStageLayout {
   /// 竖栏在左侧（设备倒过来横放）。分栏随之左右互换：面板始终挨着竖栏，
   /// 画面始终在另一侧，相对硬件的位置不变。
   final bool stripOnLeft;
-
-  /// 竖栏的宽度；没有竖栏为 0。分栏时操作栏那一列也是这么宽，操作栏在
-  /// 两处看起来才一模一样。
-  final double stripWidth;
 
   /// 分栏时面板占窗口宽度的比例；为空表示按折痕对半分。
   final double? panelFraction;
@@ -179,20 +163,6 @@ class PlayerStageLayout {
         ? Rect.fromLTRB(0, 0, pane.left - panelGap, window.height)
         : Rect.fromLTRB(pane.right + panelGap, 0, window.width, window.height);
   }
-
-  /// 操作栏那一列离竖栏一侧窗口外沿的距离：不分栏时为 0（就是竖栏本身），
-  /// 分栏时往里挪到画面窗格挨着面板的那一边。
-  double get stripInset => stripOnLeft ? stageLeft : stageRight;
-
-  /// 操作栏那一列在窗口里的位置；没有竖栏时宽度为 0。
-  Rect get railRect => stripOnLeft
-      ? Rect.fromLTWH(stripInset, 0, stripWidth, window.height)
-      : Rect.fromLTWH(
-          window.width - stripInset - stripWidth,
-          0,
-          stripWidth,
-          window.height,
-        );
 
   /// 画面底部让出的高度：立放时画面只占折痕以上。
   double get videoBottom => tabletop ? window.height - _start : 0;

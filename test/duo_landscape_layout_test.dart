@@ -278,17 +278,21 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
 
-    testWidgets('内屏横向：操作栏在画面右侧、信息面板左边，高度与在竖栏里一样', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('内屏横向：操作栏压在画面右端、信息面板左边，上下居中', (WidgetTester tester) async {
       _useDuo(tester, _innerLandscape);
       await pumpPlayer(tester);
-      // 信息面板占窗口的 37%（352pt）、盖住竖栏，操作栏整列往里挪。
+      // 信息面板占窗口的 37%（352pt）、盖住竖栏；操作栏压在画面上，不在
+      // 竖栏里，也就不必给状态区让位。
       const double panel = 352;
       final Rect share = tester.getRect(find.text('分享').first);
       expect(share.left, greaterThanOrEqualTo(951 - panel - _statusStrip));
       expect(share.right, lessThanOrEqualTo(951 - panel));
-      expect(share.top, greaterThanOrEqualTo(170), reason: '无区域数据时按最大高度让位');
+      final Rect danmaku = tester.getRect(find.text('弹幕开').first);
+      expect(
+        (danmaku.top + share.bottom) / 2,
+        closeTo(669 / 2, 16),
+        reason: '四项整体在画面正中上下',
+      );
       await close(tester);
     });
 

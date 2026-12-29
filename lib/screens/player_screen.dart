@@ -56,9 +56,11 @@ import '../widgets/danmaku_layer.dart';
 import '../widgets/danmaku_settings.dart';
 import '../widgets/duo_layout.dart';
 import '../widgets/app_icon_button.dart';
+import '../widgets/edge_swipe_back.dart';
 import '../widgets/player_action_rail.dart';
 import '../widgets/player_actions_sheet.dart';
 import '../widgets/player_info_panel.dart';
+import '../widgets/player_rail_band.dart';
 import '../widgets/player_sheet_header.dart';
 import '../widgets/player_sleep_timer.dart';
 import '../widgets/player_stage.dart';
@@ -879,7 +881,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       fullscreen: _isFullscreen,
       panelOpen: _episodePanelOpen,
       stripOnLeft: pose?.onLeft ?? false,
-      stripWidth: pose?.stripWidth ?? 0,
       flatPanelFraction: PlayerStageLayout.infoPanelFraction,
       foldRegions: <Rect>[
         for (final ReservedRegion region in DuoMediaQuery.regionsOf(context))
@@ -888,30 +889,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
-  /// 全屏时画面可否铺到竖栏底下。HIG 允许沉浸内容用满整宽，前提是不与
-  /// 灵动岛、状态栏冲突：全屏已收起状态栏，剩下的只有摄像头——外屏的
-  /// 一直在，内屏的只在启用时出现（插件此时会报一块生效的遮挡区域）。
-  /// 铰链状态未知时按外屏处理。
-  bool get _pictureFullBleed {
-    if (!_isFullscreen) {
-      return false;
-    }
-    final HingeStatus hinge = DuoMediaQuery.statusOf(context);
-    return (hinge == HingeStatus.partiallyOpen ||
-            hinge == HingeStatus.fullyOpen) &&
-        !DuoMediaQuery.regionsOf(context).any(
-          (ReservedRegion region) =>
-              region.kind == ReservedRegionKind.occlusion && region.isActive,
-        );
-  }
+  /// 画面是否用满整个画面窗格、不给竖栏留边：
+  /// - 全屏：沉浸内容铺满整窗（HIG），连竖栏底下；
+  /// - 开着信息面板：竖栏归面板那半边，画面窗格里本来就没有它。
+  /// 这两种情况操作栏都压在画面上（见 [_railInStrip]）。
+  bool _pictureFullBleed(PlayerStageLayout layout) =>
+      _isFullscreen || layout.split;
+
+  /// 操作栏是否放在竖栏里：有竖栏、没全屏、竖栏也没被面板盖住。其余
+  /// 情况一律压在画面上——全屏时竖栏里不画我们的东西。
+  bool _railInStrip(PlayerStageLayout layout) =>
+      DuoPose.of(context) != null && !_pictureFullBleed(layout);
 
   /// 画面在画面窗格里的留边；iOS 之外恒为零。
   ///
-  /// 立放时底部让到折痕以上。竖栏姿态让开操作栏那一列：画面按安全宽度
-  /// 适配，不压在状态区和操作栏底下，深色底仍铺满整个窗格。不分栏时那
-  /// 一列就是竖栏；分栏时是画面窗格挨着面板的一边，同样宽、在同一侧。
+  /// 立放时底部让到折痕以上。操作栏在竖栏里时让开竖栏：画面按安全宽度
+  /// 适配，不压在状态区和操作栏底下，深色底仍铺满整个窗格。
   EdgeInsets _pictureInsets(PlayerStageLayout layout) {
-    final DuoPose? pose = _pictureFullBleed ? null : DuoPose.of(context);
+    final DuoPose? pose = _pictureFullBleed(layout)
+        ? null
+        : DuoPose.of(context);
     return EdgeInsets.only(
       left: pose != null && pose.onLeft ? pose.stripWidth : 0,
       right: pose != null && !pose.onLeft ? pose.stripWidth : 0,
@@ -3691,11 +3688,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     Widget child, {
     required Widget? strip,
   }) => _isIosPlatform
-      ? PlayerStage(
-          layout: layout,
-          panel: layout.split ? _buildEpisodePanel(layout) : null,
-          strip: strip,
-          child: child,
+      // 非全屏时左边缘右滑返回上一页：播放页是淡入路由，没有系统的边缘
+      // 返回，不加这一层的话整个画面的横滑都是拖动调进度。全屏时不加，
+      // 边缘起手的横滑照旧调进度；锁定与小窗时也不加。
+      ? EdgeSwipeBack(
+          enabled: !_isFullscreen && !_controlsLocked && !_miniPlayer,
+          onBack: () => unawaited(Navigator.of(context).maybePop()),
+          child: PlayerStage(
+            layout: layout,
+            panel: layout.split ? _buildEpisodePanel(layout) : null,
+            strip: strip,
+            child: child,
+          ),
         )
       : child;
 
@@ -3707,13 +3711,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   ///
   /// 它在画面手势层之外，按住时要自己停掉自动隐藏计时。
   ///
-  /// [inset]：分栏时面板盖住了竖栏，整列往里挪到画面旁边（见
-  /// [PlayerStageLayout.stripInset]）；还是这一个操作栏，只是换了位置。
-  Widget _buildStripRail(
-    DuoPose pose, {
-    required bool compact,
-    required double inset,
-  }) {
+  /// 只在 [_railInStrip] 时用；全屏、开着信息面板时操作栏压在画面上
+  /// （[_buildActionRail]）。
+  Widget _buildStripRail(DuoPose pose, {required bool compact}) {
     void release(PointerEvent event) {
       _activePointers.remove(event.pointer);
       _scheduleControlsHide();
@@ -3721,7 +3721,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
     return DuoStrip(
       pose: pose,
-      inset: inset,
       alignment: Alignment.bottomCenter,
       child: Listener(
         onPointerDown: (PointerDownEvent event) {
@@ -3748,13 +3747,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// - [rail]（立放时的横排操作栏）接在顶栏正下方，位置跟着顶栏的实际
   ///   高度走，系统字号放大也压不到；
   /// - 底部控制列只占剩下的高度，放不下时先露出上面的进度与按钮、其余可
-  ///   滚动，不再溢出。放得下时滚动区不认拖动，竖滑切集不受影响。
+  ///   滚动，不再溢出。放得下时滚动区不认拖动，竖滑切集不受影响；
+  /// - [side]（Duo 横向压在画面上的竖排操作栏）靠右，中心尽量落在距骨架
+  ///   底边 [sideCenter] 处（画面窗格的正中），摆不下就夹在顶栏与底部
+  ///   控制列之间，见 [PlayerRailBand]。
   /// iOS 恒定用这一种骨架，折叠前后顶栏与进度条都不重建。
   Widget _controlsFrame({
     required Widget top,
     required Widget? rail,
     required Widget? lock,
     required Widget bottom,
+    Widget? side,
+    double sideCenter = 0,
   }) {
     if (!_isIosPlatform) {
       return Stack(
@@ -3773,9 +3777,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             if (rail != null)
               Padding(padding: const EdgeInsets.only(top: 20), child: rail),
             Expanded(
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: SingleChildScrollView(
+              child: PlayerRailBand(
+                side: side,
+                sideCenter: sideCenter,
+                bottom: SingleChildScrollView(
                   physics: const ClampingScrollPhysics(),
                   child: bottom,
                 ),
@@ -4284,16 +4289,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _adjustDragging = true;
     _adjustStartReady = false;
     _adjustDy = 0;
-    // 按画面窗格分左右：分栏时窗格只有半窗宽，按整窗算右半永远滑不到
-    // 音量。分栏时窗格里还有操作栏那一列，中线取画面本身的正中。
-    final PlayerStageLayout layout = _stageLayout;
-    final Rect area = layout.split
-        ? _pictureArea(layout)
-        : Offset.zero & layout.stage;
-    _adjustBrightness = adjustZoneIsBrightness(
-      details.localPosition.dx - area.left,
-      area.width,
-    );
+    // 按画面窗格的宽度分左右：分栏时窗格只占窗口的一部分，按整窗算右半
+    // 永远滑不到音量。分栏时画面用满窗格，中线就是画面的正中。
+    final double width = _stageLayout.stage.width;
+    _adjustBrightness = adjustZoneIsBrightness(details.localPosition.dx, width);
     if (_adjustBrightness) {
       _beginAdjustBrightness();
     } else if (_systemVolume) {
@@ -5412,13 +5411,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 收藏与详情页 / 追剧页共用同一 store，状态天然联动。
   /// 手机端将高频的倍速 / 选集移到右侧，并隐藏分享；
   /// 移动端右栏收成毛玻璃胶囊工具条（自动隐藏后随控制层一起淡出）。
+  ///
+  /// [fitHeight]：高度不够时自己收拢（见 [PlayerActionRail.fitHeight]），
+  /// 交给 [_controlsFrame] 摆在顶栏与底部控制列之间时用。
   Widget _buildActionRail({
     required bool compact,
     Axis axis = Axis.vertical,
+    bool fitHeight = false,
   }) {
     final Widget rail = PlayerActionRail(
       items: _railItems(compact: compact),
       axis: axis,
+      fitHeight: fitHeight,
       // 常显时栏体长期在屏，图标略缩小减少遮挡（issue #161 后续）。
       iconSize: _portraitAlwaysVisible ? 23 : 27,
     );
@@ -5565,7 +5569,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final bool compactControls = !isWide && _isPhoneSizedWindow;
     final PlayerStageLayout layout = _stageLayout;
     final DuoPose? pose = DuoPose.of(context);
-    // 非竖栏姿态：操作栏在原位让开右侧安全区（横屏刘海）。
+    // 操作栏放哪：竖栏里，还是压在画面上。
+    final bool railInStrip = _railInStrip(layout);
+    // 压在画面上时让开右侧安全区（横屏刘海；Duo 全屏时是右侧的竖栏，
+    // 操作栏停在竖栏以内）。分栏时画面窗格里没有水平安全区。
     final double railInset = layout.split
         ? 0
         : MediaQuery.paddingOf(context).right;
@@ -5639,6 +5646,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             (_portraitAlwaysVisible && !_controlsLocked) ||
             (_miniPlayer && (_loading || _error != null)));
     final bool showRail = showControls && !_miniPlayer && !windowsLocked;
+    // Duo 横向、操作栏压在画面上：交给控制层骨架去摆。外屏横向全屏只有
+    // 466pt 高，系统字号一大，居中摆会压到顶栏或进度条。
+    final bool railInFrame =
+        showRail && !railInStrip && !layout.tabletop && _isDuo && isWide;
     final bool hideCursor = _desktopFullscreen &&
         _playerRouteCurrent &&
         _playing &&
@@ -5703,12 +5714,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             //   → 长press 胜出，先滑动 → drag 胜出，与上/下滑切集天然互斥）。
             body: _wrapStage(
               layout,
-              strip: showRail && pose != null
-                  ? _buildStripRail(
-                      pose,
-                      compact: compactControls,
-                      inset: layout.stripInset,
-                    )
+              strip: showRail && pose != null && railInStrip
+                  ? _buildStripRail(pose, compact: compactControls)
                   : null,
               MouseRegion(
               onHover: _onMouseHover,
@@ -6079,12 +6086,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               child: _controlsFrame(
                                 // 立放时半屏放不下竖排操作栏，横排接在
                                 // 顶栏下面。
-                                rail: showRail && pose == null && layout.tabletop
+                                rail: showRail && !railInStrip && layout.tabletop
                                     ? _buildActionRail(
                                         compact: false,
                                         axis: Axis.horizontal,
                                       )
                                     : null,
+                                side: railInFrame
+                                    ? _buildActionRail(
+                                        compact: false,
+                                        fitHeight: true,
+                                      )
+                                    : null,
+                                sideCenter: layout.stage.height / 2 -
+                                    MediaQuery.paddingOf(context).bottom,
                                 top: _PlayerTopBar(
                                       drama: drama,
                                       episodeNumber: _episode,
@@ -6415,11 +6430,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       // 例外：竖屏常显档（issue #161 后续）——控制层不消失，
                       // 居中会长期挡画面中心，改锚到右下角贴底对齐（抖音式），
                       // 并缩小图标；其余档位保持居中。
-                      // Duo 竖栏姿态改放进竖栏，见 [_buildStripRail]。
-                      // 立放时横排，接在顶栏下面，见 [_controlsFrame]。
-                      if (showRail && pose == null && !layout.tabletop) ...<
-                        Widget
-                      >[
+                      // Duo：没全屏也没开面板的竖栏姿态改放进竖栏，见
+                      // [_buildStripRail]；立放时横排，接在顶栏下面；横向
+                      // 压在画面上时由 [_controlsFrame] 摆（同样右侧、上下
+                      // 居中，窗口矮时夹在顶栏与底部控制列之间）。
+                      if (showRail &&
+                          !railInStrip &&
+                          !railInFrame &&
+                          !layout.tabletop) ...<Widget>[
                         if (isWide)
                           Positioned(
                             right: 10 + railInset,
@@ -7166,8 +7184,8 @@ class _PlaybackProgress extends StatelessWidget {
   static const double _minVolumeSlider = 40;
 
   /// 图标键挤紧时每个最少占的宽度：按键本身的大小，再窄就叠在一起了。
-  /// Duo 半折按默认折痕宽度算出来是 40 上下（设计规范对密集工具栏的
-  /// 下限），系统报的折痕更宽时才会再往下收。
+  /// 眼下最窄的一处（Duo 外屏竖着全屏，安全宽度 382）算出来是 43 上下，
+  /// 在设计规范对密集工具栏的下限 40 之上；窗格再窄才会接着往下收。
   static const double _minButtonPitch = 36;
 
   /// 传输键与音量之间的间隔。
@@ -7176,11 +7194,10 @@ class _PlaybackProgress extends StatelessWidget {
   /// 控制行怎么排才放得下：[slider] 留不留音量条，[pitch] 每个图标键占
   /// 多宽（null = 自然宽度）。
   ///
-  /// 窄窗格（Duo 内屏半折：画面旁边还要留一列给操作栏，只剩三百多点宽）
-  /// 放不下整行：先收起音量条（静音键还在，音量在竖滑手势和「播放设置」
-  /// 里），再把图标键的横向点按区从 48 往下收（见 [_minButtonPitch]），
-  /// 高度不变。按键一个不少、顺序不变——折起与展平之间控件不增不减
-  /// （HIG）。
+  /// 窄窗格（Duo 内屏半折、外屏竖着全屏，只有三四百点宽）放不下整行：
+  /// 先收起音量条（静音键还在，音量在竖滑手势和「播放设置」里），再把
+  /// 图标键的横向点按区从 48 往下收（见 [_minButtonPitch]），高度不变。
+  /// 按键一个不少、顺序不变——折起与展平之间控件不增不减（HIG）。
   ///
   /// 只在触屏平台收：那里每个图标键占满 48pt 点按区，宽度算得准。桌面的
   /// 点按区随主题收紧，窗口也宽，维持原样。
