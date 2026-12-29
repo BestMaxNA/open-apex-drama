@@ -1,0 +1,58 @@
+# 在 Codemagic 上构建未签名 iOS IPA，与 .github/workflows/ios.yml 做同一件事。
+#
+# 用途：GitHub 的 xcode-27 runner 时常排不上队，这是备用通路。
+# 只能手动触发（没有配 triggering）：Codemagic -> Start new build ->
+# 选分支与 ios-unsigned。产物未签名，需 AltStore / SideStore / Sideloadly 自签安装。
+#
+# 个人账号每月有免费的 macOS M2 构建分钟数；max_build_duration 用来兜住
+# 卡死的构建，免得把额度耗光。
+
+workflows:
+  ios-unsigned:
+    name: Build iOS IPA (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      flutter: 3.47.9
+      # iPhone Duo 内屏铺满需要 iOS 27.1+ SDK，与 GitHub 工作流用同一版 Xcode。
+      xcode: 27.1
+      cocoapods: default
+    scripts:
+      - name: Get packages
+        script: flutter pub get
+
+      - name: Build iOS (release, no codesign)
+        script: flutter build ios --release --no-codesign
+
+      # 旧 SDK 打的包在 Duo 上只会居中留白：镜像的 Xcode 一旦不对就在这里拦住。
+      - name: Verify iOS SDK (>= 27.1)
+        script: |
+          set -eu
+          sdk=$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' build/ios/iphoneos/Runner.app/Info.plist)
+          echo "DTSDKName=$sdk"
+          ver="${sdk#iphoneos}"
+          major="${ver%%.*}"
+          rest="${ver#*.}"
+          minor="${rest%%.*}"
+          if [ "$ver" = "$major" ]; then minor=0; fi
+          if [ "$major" -lt 27 ] || { [ "$major" -eq 27 ] && [ "$minor" -lt 1 ]; }; then
+            echo "iOS SDK $ver 过旧，iPhone Duo 适配需要 27.1 及以上"
+            exit 1
+          fi
+
+      # pubspec 的 version 形如 1.5.1+151，取加号前的部分做文件名。
+      - name: Package unsigned IPA
+        script: |
+          set -eu
+          version=$(sed -n 's/^version: *//p' pubspec.yaml | head -1 | cut -d+ -f1)
+          cd build/ios/iphoneos
+          rm -rf Payload
+          mkdir -p Payload
+          cp -r Runner.app Payload/
+          ipa="ApexDrama-${version}_ios_unsigned.ipa"
+          ditto -c -k --sequesterRsrc --keepParent Payload "$ipa"
+          ls -lh "$ipa"
+          mkdir -p "$CM_BUILD_DIR/out"
+          mv "$ipa" "$CM_BUILD_DIR/out/"
+    artifacts:
+      - out/*.ipa
