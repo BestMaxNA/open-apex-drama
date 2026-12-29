@@ -31,6 +31,7 @@ import '../player/orientation_policy.dart';
 import '../player/playback_health.dart';
 import '../player/playback_recovery.dart';
 import '../player/player_environment.dart';
+import '../player/player_page_route.dart';
 import '../player/player_stage_layout.dart';
 import '../player/screen_rotation.dart';
 import '../player/sleep_timer.dart';
@@ -95,31 +96,13 @@ Future<bool> openPlayer(
     return false;
   }
   final bool? closedBySleepTimer = await Navigator.of(context).push<bool>(
-    PageRouteBuilder<bool>(
-      transitionDuration: const Duration(milliseconds: 220),
-      reverseTransitionDuration: const Duration(milliseconds: 180),
-      pageBuilder:
-          (
-            BuildContext context,
-            Animation<double> animation,
-            Animation<double> secondaryAnimation,
-          ) {
-            return PlayerScreen(
-              drama: drama,
-              episodeNumber: episodeNumber,
-              environment: environment,
-              localEpisodeId: localEpisodeId,
-            );
-          },
-      transitionsBuilder:
-          (
-            BuildContext context,
-            Animation<double> animation,
-            Animation<double> secondaryAnimation,
-            Widget child,
-          ) {
-            return FadeTransition(opacity: animation, child: child);
-          },
+    PlayerPageRoute(
+      builder: (BuildContext context) => PlayerScreen(
+        drama: drama,
+        episodeNumber: episodeNumber,
+        environment: environment,
+        localEpisodeId: localEpisodeId,
+      ),
     ),
   );
   return closedBySleepTimer ?? false;
@@ -3671,18 +3654,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
+  /// 承载本页的路由；不是经 [openPlayer] 打开时（测试里直接当首页）为空，
+  /// 此时没有边缘返回。
+  PlayerPageRoute? get _swipeBackRoute {
+    final ModalRoute<Object?>? route = ModalRoute.of(context);
+    return route is PlayerPageRoute ? route : null;
+  }
+
   /// 页面主体的外框：iOS 恒定包 [PlayerStage]，折叠前后树形不变。
   Widget _wrapStage(
     PlayerStageLayout layout,
     Widget child, {
     required Widget? strip,
   }) => _isIosPlatform
-      // 非全屏时左边缘右滑返回上一页：播放页是淡入路由，没有系统的边缘
-      // 返回，不加这一层的话整个画面的横滑都是拖动调进度。全屏时不加，
-      // 边缘起手的横滑照旧调进度；锁定与小窗时也不加。
+      // 非全屏时左边缘右滑返回上一页，页面跟手（见 [PlayerPageRoute]）：
+      // 播放页是淡入路由，没有系统的边缘返回，不加这一层的话整个画面的
+      // 横滑都是拖动调进度。全屏时不认，边缘起手的横滑照旧调进度；锁定
+      // 与小窗时也不认。
       ? EdgeSwipeBack(
-          enabled: !_isFullscreen && !_controlsLocked && !_miniPlayer,
-          onBack: () => unawaited(Navigator.of(context).maybePop()),
+          canStart: () =>
+              !_isFullscreen &&
+              !_controlsLocked &&
+              !_miniPlayer &&
+              (_swipeBackRoute?.popGestureEnabled ?? false),
+          onStart: () => _swipeBackRoute!.startSwipeBack(),
           child: PlayerStage(
             layout: layout,
             panel: layout.split ? _buildEpisodePanel(layout) : null,
