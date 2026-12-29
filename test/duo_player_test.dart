@@ -262,7 +262,7 @@ void main() {
       expect(
         share.left,
         greaterThanOrEqualTo(951 / 2 - 20 - _strip),
-        reason: '分栏时操作栏在画面右侧那一列',
+        reason: '分栏时操作栏压在画面右端',
       );
       expect(share.right, lessThanOrEqualTo(951 / 2 - 20), reason: '不进折痕');
       await close(tester);
@@ -602,16 +602,21 @@ void main() {
   });
 
   group('竖栏操作栏', () {
-    // 内屏横向未全屏时信息面板盖住了竖栏，操作栏整列挪到画面右侧（面板占
-    // 窗口的 37% = 352pt），上下位置不变。
-    for (final (String name, Size size, double inset)
-        in <(String, Size, double)>[
-          ('外屏竖向', _outerPortrait, 0),
-          ('外屏横向', _outerLandscape, 0),
-          ('内屏横向', _innerLandscape, 352),
+    // 内屏横向未全屏时信息面板盖住了竖栏，操作栏压在画面上（见
+    // duo_player_info_panel_test）；收起面板、竖栏露出来，它才在竖栏里。
+    for (final (String name, Size size, bool collapse)
+        in <(String, Size, bool)>[
+          ('外屏竖向', _outerPortrait, false),
+          ('外屏横向', _outerLandscape, false),
+          ('内屏横向收起面板', _innerLandscape, true),
         ]) {
-      testWidgets('$name：全部条目在操作栏那一列内、状态区下方', (WidgetTester tester) async {
+      testWidgets('$name：全部条目在竖栏内、状态区下方', (WidgetTester tester) async {
         await pumpPlayer(tester, size);
+        if (collapse) {
+          await tester.tap(find.byTooltip('收起面板'));
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+        expect(find.byType(PlayerActionRail), findsNothing);
         final Finder items = find.descendant(
           of: find.byType(PlayerStripRail),
           matching: find.byWidgetPredicate((Widget w) => w is InkResponse),
@@ -619,8 +624,8 @@ void main() {
         expect(items, findsNWidgets(4), reason: '各姿态同一组条目');
         for (int i = 0; i < items.evaluate().length; i++) {
           final Rect r = tester.getRect(items.at(i));
-          expect(r.left, greaterThanOrEqualTo(size.width - inset - _strip));
-          expect(r.right, lessThanOrEqualTo(size.width - inset));
+          expect(r.left, greaterThanOrEqualTo(size.width - _strip));
+          expect(r.right, lessThanOrEqualTo(size.width));
           expect(r.top, greaterThanOrEqualTo(170));
           expect(r.bottom, lessThanOrEqualTo(size.height));
         }

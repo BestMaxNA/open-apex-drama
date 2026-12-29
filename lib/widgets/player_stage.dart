@@ -24,9 +24,8 @@ class PlayerStage extends StatelessWidget {
   final Widget child;
   final Widget? panel;
 
-  /// 操作栏（[DuoStrip]），压在最上层、按窗口坐标摆：不分栏时在竖栏里，
-  /// 分栏时在画面窗格挨着面板的那一列（[PlayerStageLayout.railRect]）。
-  /// 两处是树里的同一个位置，挪动不重建。
+  /// 竖栏里的操作栏（[DuoStrip]），压在最上层、按窗口坐标摆。只在没有
+  /// 面板、也没全屏的竖栏姿态才有；其余时候操作栏压在画面上，归 [child]。
   final Widget? strip;
 
   @override
@@ -42,17 +41,13 @@ class PlayerStage extends StatelessWidget {
           left: layout.stageLeft,
           right: layout.stageRight,
           child: MediaQuery(
-            // 分栏时真正的竖栏归面板；画面窗格挨着面板的一边留出同样宽
-            // 的一列给操作栏，作为窗格的安全区——画面与控件照常让开它，
-            // 和不分栏时让开竖栏是同一套排法。
+            // 分栏时竖栏归面板那半边，画面窗格里没有水平安全区：画面与
+            // 控件用满整个窗格。
             data: panel == null
                 ? data
                 : data.copyWith(
                     size: layout.stage,
-                    padding: data.padding.copyWith(
-                      left: mirrored ? layout.stripWidth : 0,
-                      right: mirrored ? 0 : layout.stripWidth,
-                    ),
+                    padding: data.padding.copyWith(left: 0, right: 0),
                   ),
             child: child,
           ),

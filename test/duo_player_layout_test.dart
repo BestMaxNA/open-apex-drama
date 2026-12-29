@@ -252,12 +252,14 @@ void main() {
       ),
   };
 
-  /// 竖栏操作栏里各条目的矩形，自上而下。
+  /// 操作栏（竖栏里的，或压在画面上的）各条目的矩形，自上而下。
   List<Rect> railRects(WidgetTester tester) => <Rect>[
     for (final Element e
         in find
             .descendant(
-              of: find.byType(PlayerStripRail),
+              of: find.byWidgetPredicate(
+                (Widget w) => w is PlayerStripRail || w is PlayerActionRail,
+              ),
               matching: find.byWidgetPredicate((Widget w) => w is InkResponse),
             )
             .evaluate())
@@ -280,11 +282,7 @@ void main() {
       final Rect grid = tester.getRect(panelColumn);
       expect(grid.left, 0, reason: '面板一直到窗口外沿，盖住竖栏那一条');
       expect(grid.right, creaseLeft);
-      expect(
-        tester.getRect(video).left,
-        creaseRight + _strip,
-        reason: '画面旁边留一列给操作栏',
-      );
+      expect(tester.getRect(video).left, creaseRight, reason: '画面用满折痕另一侧');
       expect(tester.getRect(video).right, 951);
 
       final Map<String, Rect> rects = targets(tester);
@@ -302,16 +300,17 @@ void main() {
       final Rect fullscreen = tester.getRect(
         find.byTooltip('全屏').hitTestable(),
       );
-      expect(fullscreen.left, greaterThanOrEqualTo(creaseRight + _strip));
+      expect(fullscreen.left, greaterThanOrEqualTo(creaseRight));
       expect(fullscreen.right, lessThanOrEqualTo(951));
+      expect(find.byType(PlayerStripRail), findsNothing);
       expect(railRects(tester), hasLength(4));
       for (final Rect r in railRects(tester)) {
-        expect(r.left, greaterThanOrEqualTo(creaseRight), reason: '不进折痕');
         expect(
-          r.right,
-          lessThanOrEqualTo(creaseRight + _strip),
-          reason: '操作栏在画面挨着面板的那一列',
+          r.left,
+          greaterThanOrEqualTo(951 - _strip),
+          reason: '面板换到左边，操作栏仍压在画面右端',
         );
+        expect(r.right, lessThanOrEqualTo(951));
       }
       await close(tester);
     });
@@ -424,14 +423,14 @@ void main() {
     for (final _Strip strip in <_Strip>[_Strip.right, _Strip.left]) {
       await pumpPlayer(tester, _innerLandscape, strip: strip);
       await videoSize(tester, 1080, 1920);
-      // 展平时画面宽 515pt；竖栏在左时面板（352）和操作栏那一列在它左边。
-      final double paneLeft = strip == _Strip.left ? 352 + _strip : 0;
-      // 中线在画面正中（257.5），不是连操作栏那一列一起算的窗格正中。
+      // 展平时画面用满 599pt 宽的窗格；竖栏在左时面板（352）在它左边。
+      final double paneLeft = strip == _Strip.left ? 352 : 0;
+      // 中线在画面正中（299.5）。
       for (final (double x, String hud) in <(double, String)>[
         (100, '亮度'),
-        (250, '亮度'),
-        (265, '音量'),
-        (360, '音量'),
+        (290, '亮度'),
+        (310, '音量'),
+        (460, '音量'),
       ]) {
         final TestGesture gesture = await tester.startGesture(
           Offset(paneLeft + x, 330),
@@ -521,16 +520,23 @@ void main() {
   });
 
   group('竖栏操作栏贴底', () {
-    for (final (String name, Size size) in <(String, Size)>[
-      ('外屏竖向', _outerPortrait),
-      ('外屏横向', _outerLandscape),
-      ('内屏横向', _innerLandscape),
-    ]) {
+    // 内屏横向开着信息面板时操作栏压在画面上；收起面板它才在竖栏里。
+    for (final (String name, Size size, bool collapse)
+        in <(String, Size, bool)>[
+          ('外屏竖向', _outerPortrait, false),
+          ('外屏横向', _outerLandscape, false),
+          ('内屏横向收起面板', _innerLandscape, true),
+        ]) {
       for (final _Strip strip in <_Strip>[_Strip.right, _Strip.left]) {
         testWidgets('$name（竖栏在${strip == _Strip.left ? '左' : '右'}）：'
             '状态区长到 250pt 而数据没到，也盖不住任何一项', (WidgetTester tester) async {
           await pumpPlayer(tester, size, strip: strip);
+          if (collapse) {
+            await tester.tap(find.byTooltip('收起面板'));
+            await tester.pump(const Duration(milliseconds: 300));
+          }
           await showControls(tester, Offset(size.width / 2, size.height / 2));
+          expect(find.byType(PlayerStripRail), findsOneWidget);
           final List<Rect> rail = railRects(tester);
           expect(rail, hasLength(4));
           // 竖栏下沿停在主屏幕指示条（底部安全区 34）之上。
@@ -582,49 +588,66 @@ void main() {
       await close(tester);
     });
 
-    // 内屏横向非全屏时信息面板占窗口的 37%（352pt）、盖住竖栏，操作栏那
-    // 一列挪到画面旁边：画面让出面板再让出这一列。
-    for (final (String name, Size size, double panelWidth)
-        in <(String, Size, double)>[
-          ('外屏横向', _outerLandscape, 0),
-          ('内屏横向', _innerLandscape, 352),
+    // 外屏横向：操作栏在竖栏里，画面让开竖栏。内屏横向非全屏时信息面板
+    // 占窗口的 37%（352pt）、盖住竖栏：画面用满剩下的窗格。
+    for (final (String name, Size size, double right, bool hasPanel)
+        in <(String, Size, double, bool)>[
+          ('外屏横向', _outerLandscape, 678 - _strip, false),
+          ('内屏横向', _innerLandscape, 951 - 352, true),
         ]) {
-      testWidgets('$name · 横屏片源：非全屏时画面不进操作栏那一列', (WidgetTester tester) async {
+      testWidgets('$name · 横屏片源：非全屏时画面不进竖栏', (WidgetTester tester) async {
         await pumpPlayer(tester, size);
         await videoSize(tester, 1920, 1080);
-        expect(tester.getRect(video).right, size.width - _strip - panelWidth);
-        expect(panel, panelWidth > 0 ? findsOneWidget : findsNothing);
+        expect(tester.getRect(video).right, right);
+        expect(panel, hasPanel ? findsOneWidget : findsNothing);
         await close(tester);
       });
     }
 
-    testWidgets('内屏全屏：收起了状态栏、也没有摄像头，画面铺满整窗', (WidgetTester tester) async {
+    testWidgets('内屏全屏：画面铺满整窗，摄像头启用也不缩回去', (WidgetTester tester) async {
       await pumpPlayer(tester, _innerLandscape);
       await setFold(tester, HingeStatus.fullyOpen, _innerLandscape);
       await videoSize(tester, 1920, 1080);
       final State<Video> state = tester.state(video);
       await toggleFullscreen(tester);
       expect(tester.getRect(video), const Rect.fromLTWH(0, 0, 951, 669));
-      // 内屏摄像头启用：系统报出遮挡区域，画面让回安全宽度。
+      // 内屏摄像头启用（系统报出遮挡区域）：全屏照样铺满——全屏时竖栏
+      // 里不画我们的东西，画面也不为它留一条黑边。
       await setFold(
         tester,
         HingeStatus.fullyOpen,
         _innerLandscape,
         cluster: 170,
       );
-      expect(tester.getRect(video).right, 951 - _strip);
+      expect(tester.getRect(video), const Rect.fromLTWH(0, 0, 951, 669));
+      await showControls(tester, const Offset(300, 330));
+      expect(find.byType(PlayerStripRail), findsNothing);
+      expect(railRects(tester), hasLength(4));
       await toggleFullscreen(tester);
-      expect(tester.getRect(video).right, 951 - _strip - 352);
+      expect(tester.getRect(video).right, 951 - 352);
       expect(tester.state(video), same(state), reason: '只改留边，不重挂');
       await close(tester);
     });
 
-    testWidgets('外屏全屏：摄像头一直在，画面仍留在安全宽度内', (WidgetTester tester) async {
+    testWidgets('外屏全屏：画面铺满整窗（连竖栏底下），操作栏压在画面上、停在竖栏以内', (
+      WidgetTester tester,
+    ) async {
       await pumpPlayer(tester, _outerLandscape);
       await setFold(tester, HingeStatus.closed, _outerLandscape);
       await videoSize(tester, 1920, 1080);
+      final State<Video> state = tester.state(video);
+      expect(tester.getRect(video).right, 678 - _strip, reason: '未全屏让开竖栏');
+      await toggleFullscreen(tester);
+      expect(tester.getRect(video), const Rect.fromLTWH(0, 0, 678, 466));
+      await showControls(tester, const Offset(300, 233));
+      expect(find.byType(PlayerStripRail), findsNothing);
+      expect(railRects(tester), hasLength(4));
+      for (final Rect r in railRects(tester)) {
+        expect(r.right, lessThanOrEqualTo(678 - _strip), reason: '不进竖栏');
+      }
       await toggleFullscreen(tester);
       expect(tester.getRect(video).right, 678 - _strip);
+      expect(tester.state(video), same(state), reason: '只改留边，不重挂');
       await close(tester);
     });
 
@@ -672,11 +695,12 @@ void main() {
       await showControls(tester, const Offset(150, 330));
       const double left = (951 - 64) / 2;
       const double right = (951 + 64) / 2;
-      expect(tester.getRect(video).right, left - _strip);
+      expect(tester.getRect(video).right, left);
       expect(tester.takeException(), isNull, reason: '窄窗格里控制行不溢出');
+      expect(railRects(tester), hasLength(4));
       for (final Rect r in railRects(tester)) {
         expect(r.left, greaterThanOrEqualTo(left - _strip));
-        expect(r.right, lessThanOrEqualTo(left));
+        expect(r.right, lessThanOrEqualTo(left), reason: '操作栏不进折痕');
       }
       expect(tester.getRect(panelColumn).left, right);
       for (final MapEntry<String, Rect> entry in targets(tester).entries) {

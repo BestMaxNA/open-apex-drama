@@ -133,15 +133,10 @@ class DuoStrip extends StatelessWidget {
     required this.pose,
     required this.child,
     this.alignment = Alignment.topCenter,
-    this.inset = 0,
   });
 
   final DuoPose pose;
   final Widget child;
-
-  /// 离竖栏一侧窗口外沿的距离。平时为 0；播放页分栏时面板盖住了竖栏，
-  /// 操作栏整列往里挪到画面旁边，上下的让位不变，看起来与在竖栏里一样。
-  final double inset;
 
   /// HIG：返回等导航控件在竖栏顶部，标签栏贴底。
   final Alignment alignment;
@@ -177,8 +172,8 @@ class DuoStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final ({double top, double bottom}) insets = insetsOf(context, pose);
     return Positioned(
-      left: pose.onLeft ? inset : null,
-      right: pose.onLeft ? null : inset,
+      left: pose.onLeft ? 0 : null,
+      right: pose.onLeft ? null : 0,
       top: insets.top,
       bottom: insets.bottom,
       width: pose.stripWidth,
