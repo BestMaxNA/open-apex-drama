@@ -5,7 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/rendering.dart'
+    show RenderRepaintBoundary, SliverConstraints;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:foldable/foldable.dart';
@@ -57,6 +58,7 @@ import '../widgets/duo_layout.dart';
 import '../widgets/app_icon_button.dart';
 import '../widgets/player_action_rail.dart';
 import '../widgets/player_actions_sheet.dart';
+import '../widgets/player_info_panel.dart';
 import '../widgets/player_sheet_header.dart';
 import '../widgets/player_sleep_timer.dart';
 import '../widgets/player_stage.dart';
@@ -480,12 +482,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   int _videoWidth = 0;
   int _videoHeight = 0;
 
-  /// 片源是否竖屏，null = 还没拿到过尺寸。换集开流时尺寸会先归零，这里
-  /// 保留上一次的结论，否则分栏面板每次切集都会闪一下。
-  bool? _portraitVideo;
-
-  /// Duo 内屏横向的常驻选集面板是否展开。
+  /// Duo 内屏横向的常驻信息面板（剧集信息 + 选集）是否展开。
   bool _episodePanelOpen = true;
+
+  /// 面板里的简介是否展开。放在这里而不是面板内：进出全屏面板会离开树，
+  /// 回来时不该又收起来。
+  bool _synopsisExpanded = false;
 
   /// 面板用的季列表：首次出现时请求一次，不能每次 build 新建 future。
   late final Future<List<SeasonInfo>> _panelSeasons = _loadSeasons();
@@ -869,14 +871,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     final bool folded =
         DuoMediaQuery.statusOf(context) == HingeStatus.partiallyOpen;
+    final DuoPose? pose = DuoPose.of(context);
     return PlayerStageLayout.resolve(
       window: window,
       duo: _isDuo,
       partiallyFolded: folded,
       fullscreen: _isFullscreen,
-      portraitVideo: _portraitVideo,
       panelOpen: _episodePanelOpen,
-      stripOnLeft: DuoPose.of(context)?.onLeft ?? false,
+      stripOnLeft: pose?.onLeft ?? false,
+      stripWidth: pose?.stripWidth ?? 0,
+      flatPanelFraction: PlayerStageLayout.infoPanelFraction,
       foldRegions: <Rect>[
         for (final ReservedRegion region in DuoMediaQuery.regionsOf(context))
           if (region.kind == ReservedRegionKind.division) region.bounds,
@@ -965,6 +969,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
       ];
+
+  /// 全屏时请求的横屏方向。
+  ///
+  /// iPhone Duo 只请求机身顶部朝右的那一个（Flutter 的 landscapeLeft 即
+  /// iOS 的 UIInterfaceOrientationLandscapeLeft，「主屏幕键在左」）：状态区
+  /// 所在的竖栏落在右侧，操作栏跟着在最右边，与内屏横放时一致。两个方向
+  /// 都放开时系统会挑顶部朝左的那个，竖栏和操作栏就到了左边。
+  /// 其他设备没有竖栏，两个方向都可以。
+  List<DeviceOrientation> get _fullscreenOrientations => _isDuo
+      ? const <DeviceOrientation>[DeviceOrientation.landscapeLeft]
+      : _landscapeOrientations;
 
   /// 窗口是否手机大小：只决定排版疏密（竖屏紧凑控制栏、胶囊右栏、下一集
   /// 面板），不决定有哪些功能。
@@ -1948,9 +1963,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // 换流时 media_kit 会先发空尺寸，避免沿用上一集的方向。
     if (!mounted || (width == _videoWidth && height == _videoHeight)) {
       return;
-    }
-    if (width > 0 && height > 0) {
-      _portraitVideo = height > width;
     }
     if (_miniPlayer && width > 0 && height > 0) {
       // 先同步比例再换向，原生换向时即用新比例钳制窗口。
@@ -3356,7 +3368,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           screenRotationTurns.value = 1;
         }
       } else {
-        orientationPolicy.request(_landscapeOrientations);
+        orientationPolicy.request(_fullscreenOrientations);
       }
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       // 进入全屏即开始计时，播放中 2 秒后收起控制层。
@@ -3566,7 +3578,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Future<void> _showEpisodes() async {
-    // 分栏布局里选集常驻在旁边，按钮改为展开 / 收起它。
+    // 分栏布局里选集常驻在旁边的信息面板里，按钮改为展开 / 收起它。
     if (_stageLayout.canSplit) {
       setState(() => _episodePanelOpen = !_episodePanelOpen);
       return;
@@ -3633,8 +3645,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
-  /// Duo 内屏横向的常驻选集面板。
-  Widget _buildEpisodePanel() => _EpisodeSheet(
+  /// Duo 内屏横向的常驻信息面板：剧集信息在上、选集在下，一起滚动。
+  ///
+  /// 面板只在这一个姿态出现，里面没有独占的功能：选集在其它姿态走弹层，
+  /// 剧集信息在详情页。
+  Widget _buildEpisodePanel(PlayerStageLayout layout) => _EpisodeSheet(
     episodes: _episodes,
     current: _episode,
     seasonsFuture: _panelSeasons,
@@ -3643,7 +3658,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         ref.read(playbackRepositoryProvider).episodes(seriesId),
     onPicked: (_EpisodePick picked) =>
         unawaited(_applyEpisodePick(picked, _panelSeasons)),
-    onCollapse: () => setState(() => _episodePanelOpen = false),
+    header: PlayerInfoHeader(
+      drama: _activeDrama,
+      episodeCount: _episodeCount,
+      synopsisExpanded: _synopsisExpanded,
+      onToggleSynopsis: () =>
+          setState(() => _synopsisExpanded = !_synopsisExpanded),
+      onCollapse: () => setState(() => _episodePanelOpen = false),
+      panelOnLeft: layout.stripOnLeft,
+    ),
   );
 
   /// 页面主体的外框：iOS 恒定包 [PlayerStage]，折叠前后树形不变。
@@ -3654,7 +3677,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }) => _isIosPlatform
       ? PlayerStage(
           layout: layout,
-          panel: layout.split ? _buildEpisodePanel() : null,
+          panel: layout.split ? _buildEpisodePanel(layout) : null,
           strip: strip,
           child: child,
         )
@@ -7767,14 +7790,14 @@ class _EpisodeSheet extends StatefulWidget {
     required this.currentSeriesId,
     required this.loadEpisodes,
     this.onPicked,
-    this.onCollapse,
+    this.header,
   });
 
   /// 非 null 表示常驻面板：选中后回调而不是 pop，并跟随播放页的当前集。
   final ValueChanged<_EpisodePick>? onPicked;
 
-  /// 常驻面板标题行的收起按钮。
-  final VoidCallback? onCollapse;
+  /// 常驻面板顶部的剧集信息，和选集排成一列一起滚动；弹层不用。
+  final Widget? header;
 
   /// 当前播放季的分集（首屏直接复用，不重复请求）；为空表示还没拉回来。
   final List<EpisodeInfo> episodes;
@@ -7807,6 +7830,15 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
   /// 是否需要在下一次布局后把网格滚到当前集（首次打开 / 换季拉回数据）。
   bool _scrollToCurrentPending = false;
 
+  /// 最近一次布局时网格的宽度，以及网格前面内容的高度——常驻面板里网格
+  /// 只是整列中的一段，前面还有剧集信息；弹层里网格自己滚，为 0。
+  double _gridWidth = 0;
+  double _gridLeading = 0;
+
+  /// 视口底部被主屏幕指示条占去的高度：常驻面板的内容滚到窗口底边，
+  /// 压在那一段里的行不算「在眼前」。弹层在安全区内，为 0。
+  double _gridBottomInset = 0;
+
   @override
   void initState() {
     super.initState();
@@ -7817,7 +7849,9 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
       _loading = true; // initState 里直接赋值即可，无需 setState
       unawaited(_fetchEpisodes(_seriesId));
     }
-    _scrollToCurrentPending = true;
+    // 弹层一打开就定位到当前集。常驻面板不抢：它先给人看的是顶部的
+    // 剧集信息，当前集的跟随见 [didUpdateWidget]。
+    _scrollToCurrentPending = widget.onPicked == null;
   }
 
   @override
@@ -7826,6 +7860,11 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
     if (widget.onPicked == null) {
       return; // 弹层是一次性的，不跟随播放页。
     }
+    // 只有原来的当前集就在眼前，才跟着新的当前集滚：人已经滚去读简介
+    // 或翻别的集时，自动连播不把面板拽走。
+    final bool following =
+        _seriesId == oldWidget.currentSeriesId &&
+        _rowVisible(_rowOf(oldWidget.current));
     final bool seasonChanged =
         widget.currentSeriesId != oldWidget.currentSeriesId;
     if (seasonChanged && widget.currentSeriesId != _seriesId) {
@@ -7844,7 +7883,7 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
       _loading = false;
     }
     if (seasonChanged || widget.current != oldWidget.current) {
-      _scrollToCurrentPending = true;
+      _scrollToCurrentPending = following;
     }
   }
 
@@ -7891,8 +7930,8 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
         _episodes = list;
         _loading = false;
         _error = list.isEmpty ? '该季暂未开播，敬请期待' : null;
-        // 数据到位后布局会变，下一帧再定位当前集。
-        _scrollToCurrentPending = true;
+        // 数据到位后布局会变，下一帧再定位当前集（常驻面板不抢，同上）。
+        _scrollToCurrentPending = widget.onPicked == null;
       });
     } on ApiException catch (error) {
       if (!mounted || token != _seasonToken) {
@@ -7915,107 +7954,77 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
     return 0;
   }
 
-  /// 把网格滚到当前集所在行并尽量居中；面板刚开时视口还没量好， clamp 兜底。
-  void _scrollToCurrent(BuildContext gridContext, int row) {
-    if (!_gridController.hasClients || row < 0) {
-      return;
+  /// 格子列数随宽度收紧：桌面宽弹层 10 列、中等 7 列、手机 5 列，避免
+  /// 百集面板被巨格撑爆。
+  static int _columnsFor(double width) =>
+      width >= 560 ? 10 : (width >= 380 ? 7 : 5);
+
+  /// 某一集所在的行（按最近一次布局的列数）。
+  int _rowOf(int number) => _indexOfNumber(number) ~/ _columnsFor(_gridWidth);
+
+  /// 第 [row] 行在滚动内容里的起止位置；网格还没排过版时返回 null。
+  ({double top, double bottom})? _rowSpan(int row) {
+    if (row < 0 || _gridWidth <= 0) {
+      return null;
     }
-    final RenderBox? grid = gridContext.findRenderObject() as RenderBox?;
-    final double? width = grid?.size.width;
-    if (width == null || width <= 0) {
-      return;
-    }
-    final int columns = width >= 560 ? 10 : (width >= 380 ? 7 : 5);
-    final double cellWidth = (width - 32 - (columns - 1) * 7) / columns;
+    final int columns = _columnsFor(_gridWidth);
+    final double cellWidth = (_gridWidth - 32 - (columns - 1) * 7) / columns;
     final double cellHeight = cellWidth / 1.6;
-    final double rowPitch = cellHeight + 7;
-    final double viewport = _gridController.position.viewportDimension;
-    // 常驻面板里点的集本来就在眼前，再居中只会让列表跳一下。
-    final double top = row * rowPitch;
-    if (widget.onPicked != null &&
-        top >= _gridController.offset &&
-        top + cellHeight <= _gridController.offset + viewport) {
+    final double top = _gridLeading + row * (cellHeight + 7);
+    return (top: top, bottom: top + cellHeight);
+  }
+
+  /// 第 [row] 行此刻是否完整地在视口里。
+  bool _rowVisible(int row) {
+    final ({double top, double bottom})? span = _rowSpan(row);
+    if (span == null || !_gridController.hasClients) {
+      return false;
+    }
+    final ScrollPosition position = _gridController.position;
+    return span.top >= position.pixels &&
+        span.bottom <=
+            position.pixels + position.viewportDimension - _gridBottomInset;
+  }
+
+  /// 把网格滚到当前集所在行并尽量居中；面板刚开时视口还没量好， clamp 兜底。
+  void _scrollToCurrent(int row) {
+    final ({double top, double bottom})? span = _rowSpan(row);
+    if (!mounted || span == null || !_gridController.hasClients) {
       return;
     }
-    final double target = row * rowPitch - (viewport - cellHeight) / 2;
-    _gridController.jumpTo(
-      target.clamp(0.0, _gridController.position.maxScrollExtent),
-    );
+    // 常驻面板里点的集本来就在眼前，再居中只会让列表跳一下。
+    if (widget.onPicked != null && _rowVisible(row)) {
+      return;
+    }
+    final ScrollPosition position = _gridController.position;
+    final double viewport = position.viewportDimension - _gridBottomInset;
+    final double target = span.top - (viewport - (span.bottom - span.top)) / 2;
+    _gridController.jumpTo(target.clamp(0.0, position.maxScrollExtent));
   }
 
   @override
   Widget build(BuildContext context) {
     final bool docked = widget.onPicked != null;
-    final double maxHeight = docked
-        ? double.infinity
-        : MediaQuery.sizeOf(context).height * 0.62;
     final bool sameSeason = _seriesId == widget.currentSeriesId;
     final String subtitle = _loading
         ? '加载中'
         : _episodes.isEmpty
         ? '暂无分集'
         : '共${_episodes.length}集';
+    if (docked) {
+      return _buildDocked(sameSeason, subtitle);
+    }
     return SafeArea(
       top: false,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.62,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            if (docked)
-              PlayerPanelHeader(
-                title: '选集',
-                subtitle: subtitle,
-                onCollapse: widget.onCollapse ?? () {},
-              )
-            else
-              PlayerSheetHeader(title: '选集', subtitle: subtitle),
-            if (_seasons.length > 1)
-              SizedBox(
-                height: 40,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  itemCount: _seasons.length,
-                  separatorBuilder: (BuildContext _, int _) =>
-                      const SizedBox(width: 8),
-                  itemBuilder: (BuildContext context, int index) {
-                    final SeasonInfo season = _seasons[index];
-                    final bool selected = season.seriesId == _seriesId;
-                    return Material(
-                      color: selected
-                          ? AppTokens.immersiveAccent
-                          : Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        // 只切换列表，不换播放画面；选集后再一起切。
-                        onTap: () => _selectSeason(season),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Center(
-                            child: Text(
-                              season.index > 0
-                                  ? '第${season.index}季'
-                                  : season.title,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                height: 1.1,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: selected
-                                    ? Colors.white
-                                    : Colors.white.withValues(alpha: 0.78),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
+            PlayerSheetHeader(title: '选集', subtitle: subtitle),
+            if (_seasons.length > 1) _buildSeasonRow(),
             Flexible(child: _buildBody(context, sameSeason)),
           ],
         ),
@@ -8023,92 +8032,198 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
     );
   }
 
-  Widget _buildBody(BuildContext context, bool sameSeason) {
-    if (_loading) {
-      return _hint('正在加载分集…');
-    }
-    if (_error != null) {
-      return _hint(_error!);
-    }
-    if (_episodes.isEmpty) {
-      return _hint('分集还在加载，请稍候…');
-    }
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints box) {
-        // 格子尺寸随弹层宽度收紧：桌面宽弹层 10 列、
-        // 中等 7 列、手机 5 列，避免百集面板被巨格撑爆。
-        final double width = box.maxWidth;
-        final int columns = width >= 560 ? 10 : (width >= 380 ? 7 : 5);
-        // 当前集所在行：打开面板时把网格滚过去，省得百集剧翻半天。
-        final int currentRow = sameSeason && widget.current > 0
-            ? _indexOfNumber(widget.current) ~/ columns
-            : -1;
-        if (_scrollToCurrentPending) {
-          _scrollToCurrentPending = false;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _scrollToCurrent(context, currentRow);
-          });
-        }
-        return GridView.builder(
-          controller: _gridController,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: 7,
-            crossAxisSpacing: 7,
-            childAspectRatio: 1.6,
+  /// 常驻面板：剧集信息、选集标题、季行、分集网格排成一列，整列一起滚
+  /// （网格是其中一段 sliver，仍按需构建）。
+  ///
+  /// 带 [PageStorageKey]：进出全屏面板会离开树，回来时接着原来的位置。
+  /// 内容一直滚到窗口底边，末尾垫出主屏幕指示条的高度。
+  Widget _buildDocked(bool sameSeason, String subtitle) {
+    final Widget? header = widget.header;
+    final String? hint = _bodyHint;
+    _gridBottomInset = MediaQuery.paddingOf(context).bottom;
+    return CustomScrollView(
+      key: const PageStorageKey<String>('player-info-panel'),
+      controller: _gridController,
+      slivers: <Widget>[
+        if (header != null) SliverToBoxAdapter(child: header),
+        SliverToBoxAdapter(
+          child: PlayerPanelHeader(title: '选集', subtitle: subtitle),
+        ),
+        if (_seasons.length > 1) SliverToBoxAdapter(child: _buildSeasonRow()),
+        if (hint != null)
+          SliverToBoxAdapter(child: _hint(hint))
+        else
+          SliverLayoutBuilder(
+            builder: (BuildContext context, SliverConstraints box) {
+              final int columns = _columnsFor(box.crossAxisExtent);
+              _gridWidth = box.crossAxisExtent;
+              _gridLeading = box.precedingScrollExtent;
+              _scheduleScrollToCurrent(columns, sameSeason);
+              return SliverPadding(
+                padding: _gridPadding,
+                sliver: SliverGrid.builder(
+                  gridDelegate: _gridDelegate(columns),
+                  itemCount: _episodes.length,
+                  itemBuilder: (BuildContext context, int index) =>
+                      _buildCell(context, index, sameSeason),
+                ),
+              );
+            },
           ),
-          itemCount: _episodes.length,
-          itemBuilder: (BuildContext context, int index) {
-            final EpisodeInfo episode = _episodes[index];
-            final bool selected =
-                sameSeason && episode.number == widget.current;
-            // 服务端禁止播放的分集不可选，避免点了才失败。
-            final bool enabled = episode.playable;
-            return Material(
-              color: !enabled
-                  ? Colors.white.withValues(alpha: 0.04)
-                  : selected
-                  ? AppTokens.immersiveAccent
-                  : Colors.white.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(7),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: enabled
-                    ? () {
-                        final _EpisodePick pick = _EpisodePick(
-                          seriesId: _seriesId,
-                          number: episode.number,
-                        );
-                        final ValueChanged<_EpisodePick>? onPicked =
-                            widget.onPicked;
-                        if (onPicked != null) {
-                          onPicked(pick);
-                        } else {
-                          Navigator.of(context).pop(pick);
-                        }
-                      }
-                    : null,
+        SliverToBoxAdapter(child: SizedBox(height: _gridBottomInset)),
+      ],
+    );
+  }
+
+  /// 季行：只切换下面列出哪一季的分集。
+  Widget _buildSeasonRow() {
+    return SizedBox(
+      height: 40,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        itemCount: _seasons.length,
+        separatorBuilder: (BuildContext _, int _) =>
+            const SizedBox(width: 8),
+        itemBuilder: (BuildContext context, int index) {
+          final SeasonInfo season = _seasons[index];
+          final bool selected = season.seriesId == _seriesId;
+          return Material(
+            color: selected
+                ? AppTokens.immersiveAccent
+                : Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              // 只切换列表，不换播放画面；选集后再一起切。
+              onTap: () => _selectSeason(season),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Center(
                   child: Text(
-                    '${episode.number}',
+                    season.index > 0
+                        ? '第${season.index}季'
+                        : season.title,
                     style: TextStyle(
                       fontSize: 12.5,
                       height: 1.1,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: !enabled
-                          ? Colors.white.withValues(alpha: 0.30)
-                          : selected
+                      fontWeight: selected
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: selected
                           ? Colors.white
                           : Colors.white.withValues(alpha: 0.78),
                     ),
                   ),
                 ),
               ),
-            );
-          },
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 分集还列不出来时的说明；列得出来返回 null。
+  String? get _bodyHint => _loading
+      ? '正在加载分集…'
+      : _error ?? (_episodes.isEmpty ? '分集还在加载，请稍候…' : null);
+
+  static const EdgeInsets _gridPadding = EdgeInsets.fromLTRB(16, 0, 16, 18);
+
+  static SliverGridDelegate _gridDelegate(int columns) =>
+      SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        mainAxisSpacing: 7,
+        crossAxisSpacing: 7,
+        childAspectRatio: 1.6,
+      );
+
+  /// 需要定位时（弹层首次打开 / 换季拉回数据，常驻面板跟随当前集），等
+  /// 这一帧排完把当前集所在行滚到眼前，省得百集剧翻半天。
+  void _scheduleScrollToCurrent(int columns, bool sameSeason) {
+    if (!_scrollToCurrentPending) {
+      return;
+    }
+    _scrollToCurrentPending = false;
+    final int row = sameSeason && widget.current > 0
+        ? _indexOfNumber(widget.current) ~/ columns
+        : -1;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollToCurrent(row);
+    });
+  }
+
+  Widget _buildBody(BuildContext context, bool sameSeason) {
+    final String? hint = _bodyHint;
+    if (hint != null) {
+      return _hint(hint);
+    }
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final int columns = _columnsFor(box.maxWidth);
+        _gridWidth = box.maxWidth;
+        _gridLeading = 0;
+        _scheduleScrollToCurrent(columns, sameSeason);
+        return GridView.builder(
+          controller: _gridController,
+          padding: _gridPadding,
+          gridDelegate: _gridDelegate(columns),
+          itemCount: _episodes.length,
+          itemBuilder: (BuildContext context, int index) =>
+              _buildCell(context, index, sameSeason),
         );
       },
+    );
+  }
+
+  /// 一格分集。弹层的网格与常驻面板的整列共用。
+  Widget _buildCell(BuildContext context, int index, bool sameSeason) {
+    final EpisodeInfo episode = _episodes[index];
+    final bool selected =
+        sameSeason && episode.number == widget.current;
+    // 服务端禁止播放的分集不可选，避免点了才失败。
+    final bool enabled = episode.playable;
+    return Material(
+      color: !enabled
+          ? Colors.white.withValues(alpha: 0.04)
+          : selected
+          ? AppTokens.immersiveAccent
+          : Colors.white.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(7),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled
+            ? () {
+                final _EpisodePick pick = _EpisodePick(
+                  seriesId: _seriesId,
+                  number: episode.number,
+                );
+                final ValueChanged<_EpisodePick>? onPicked =
+                    widget.onPicked;
+                if (onPicked != null) {
+                  onPicked(pick);
+                } else {
+                  Navigator.of(context).pop(pick);
+                }
+              }
+            : null,
+        child: Center(
+          child: Text(
+            '${episode.number}',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.1,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: !enabled
+                  ? Colors.white.withValues(alpha: 0.30)
+                  : selected
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.78),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

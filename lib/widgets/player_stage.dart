@@ -4,10 +4,12 @@ import '../player/player_stage_layout.dart';
 import '../theme/app_colors.dart';
 import 'duo_layout.dart' show DuoStrip;
 
-/// 播放页外框：画面窗格常驻，[panel] 按需出现在折痕另一侧。
+/// 播放页外框：画面窗格常驻，[panel] 按需出现在竖栏那一侧（展平时占
+/// 窗口三分之一，半折时在折痕另一边，见 [PlayerStageLayout]）。
 ///
-/// [child] 始终位于同一个树位置，折叠、展开、收起面板都只改约束，播放器
-/// 视图不会重新挂载。面板放在画面的手势层之外，滚动列表不会误触切集。
+/// [child] 与 [panel] 各自始终位于同一个树位置，折叠、展开、收起面板都
+/// 只改约束，播放器视图不会重新挂载，面板的滚动位置也留着。面板放在画面
+/// 的手势层之外，滚动列表不会误触切集。
 class PlayerStage extends StatelessWidget {
   const PlayerStage({
     super.key,
@@ -29,7 +31,7 @@ class PlayerStage extends StatelessWidget {
   Widget build(BuildContext context) {
     final MediaQueryData data = MediaQuery.of(context);
     final Widget? panel = this.panel;
-    // 竖栏在左时左右互换：面板挨着竖栏，画面在折痕另一侧。
+    // 竖栏在左时左右互换：面板挨着竖栏，画面在另一侧。
     final bool mirrored = layout.stripOnLeft;
     return Stack(
       fit: StackFit.expand,
@@ -57,16 +59,17 @@ class PlayerStage extends StatelessWidget {
               color: AppTokens.immersiveSurface,
               child: Padding(
                 padding: EdgeInsets.only(
-                  left: mirrored ? 0 : layout.creaseWidth,
-                  right: mirrored ? layout.creaseWidth : 0,
+                  left: mirrored ? 0 : layout.panelGap,
+                  right: mirrored ? layout.panelGap : 0,
                 ),
-                // 只留竖栏那一侧的安全区；折痕一侧的清掉，面板里的
-                // SafeArea 才不会再缩进一次。
+                // 只留竖栏那一侧的安全区；画面一侧的清掉，面板才不会再
+                // 缩进一次。底部不裁：面板的内容滚到窗口底边，由它自己
+                // 在末尾垫出主屏幕指示条的高度。
                 child: MediaQuery.removePadding(
                   context: context,
                   removeLeft: !mirrored,
                   removeRight: mirrored,
-                  child: SafeArea(child: panel),
+                  child: SafeArea(bottom: false, child: panel),
                 ),
               ),
             ),
@@ -77,24 +80,23 @@ class PlayerStage extends StatelessWidget {
   }
 }
 
-/// 常驻选集面板的标题行。弹层版的关闭键会 pop 当前路由，常驻时那就是
-/// 播放页本身，所以单独一份：右侧按钮只收起面板。
+/// 常驻面板里的小节标题行（「选集 共 N 集」）。弹层版的标题行带关闭键、
+/// 会 pop 当前路由，常驻时那就是播放页本身，所以单独一份；收起面板的
+/// 按钮在面板顶部（见 `PlayerInfoHeader`）。
 class PlayerPanelHeader extends StatelessWidget {
   const PlayerPanelHeader({
     super.key,
     required this.title,
     required this.subtitle,
-    required this.onCollapse,
   });
 
   final String title;
   final String subtitle;
-  final VoidCallback onCollapse;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 14, 10, 8),
+      padding: const EdgeInsets.fromLTRB(18, 22, 18, 12),
       child: Row(
         children: <Widget>[
           Text(
@@ -116,16 +118,6 @@ class PlayerPanelHeader extends StatelessWidget {
                 color: Colors.white.withValues(alpha: 0.48),
               ),
             ),
-          ),
-          IconButton(
-            tooltip: '收起选集',
-            onPressed: onCollapse,
-            icon: Icon(
-              Icons.last_page_rounded,
-              size: 20,
-              color: Colors.white.withValues(alpha: 0.72),
-            ),
-            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
           ),
         ],
       ),

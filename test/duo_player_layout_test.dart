@@ -234,6 +234,12 @@ void main() {
   final Finder panel = find.byKey(const Key('player-episode-panel'));
   final Finder video = find.byType(Video);
 
+  /// 面板里整列可滚动的内容（剧集信息 + 选集）。
+  final Finder panelColumn = find.descendant(
+    of: panel,
+    matching: find.byType(CustomScrollView),
+  );
+
   /// 页面上全部可点控件（整页手势层与焦点容器除外）的矩形。
   Map<String, Rect> targets(WidgetTester tester) => <String, Rect>{
     for (final Element e
@@ -261,7 +267,7 @@ void main() {
   ];
 
   group('竖栏在左（设备倒过来横放、Split View 左半）', () {
-    testWidgets('分栏左右互换：选集挨着竖栏，画面在折痕另一侧', (WidgetTester tester) async {
+    testWidgets('半折分栏左右互换：面板挨着竖栏，画面在折痕另一侧', (WidgetTester tester) async {
       await pumpPlayer(tester, _innerLandscape, strip: _Strip.left);
       await videoSize(tester, 1080, 1920);
       await setFold(tester, HingeStatus.partiallyOpen, _innerLandscape);
@@ -271,7 +277,7 @@ void main() {
 
       const double creaseLeft = 951 / 2 - 20;
       const double creaseRight = 951 / 2 + 20;
-      final Rect grid = tester.getRect(find.byType(GridView));
+      final Rect grid = tester.getRect(panelColumn);
       expect(grid.left, _strip, reason: '面板紧贴竖栏，没有多缩进一次');
       expect(grid.right, creaseLeft);
       expect(tester.getRect(video).left, creaseRight);
@@ -305,12 +311,12 @@ void main() {
       await videoSize(tester, 1080, 1920);
       await showControls(tester, const Offset(150, 330));
       final Rect right = tester.getRect(video);
-      final Rect rightGrid = tester.getRect(find.byType(GridView));
+      final Rect rightGrid = tester.getRect(panelColumn);
       resize(tester, _innerLandscape, _Strip.left);
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
       final Rect left = tester.getRect(video);
-      final Rect leftGrid = tester.getRect(find.byType(GridView));
+      final Rect leftGrid = tester.getRect(panelColumn);
       expect((left.left, left.right), (951 - right.right, 951 - right.left));
       expect(
         (leftGrid.left, leftGrid.right),
@@ -322,7 +328,6 @@ void main() {
 
     for (final (String name, Size size, int w, int h)
         in <(String, Size, int, int)>[
-          ('内屏横向 · 横屏片源', _innerLandscape, 1920, 1080),
           ('外屏横向 · 竖屏剧', _outerLandscape, 1080, 1920),
           ('外屏竖向 · 竖屏剧', _outerPortrait, 1080, 1920),
         ]) {
@@ -409,8 +414,8 @@ void main() {
     for (final _Strip strip in <_Strip>[_Strip.right, _Strip.left]) {
       await pumpPlayer(tester, _innerLandscape, strip: strip);
       await videoSize(tester, 1080, 1920);
-      // 画面窗格宽 455.5pt，竖栏在左时在折痕右侧。
-      final double paneLeft = strip == _Strip.left ? 951 / 2 + 20 : 0;
+      // 展平时画面窗格宽 550pt，竖栏在左时在面板右侧。
+      final double paneLeft = strip == _Strip.left ? _strip + 951 / 3 : 0;
       for (final (double x, String hud) in <(double, String)>[
         (100, '亮度'),
         (360, '音量'),
@@ -564,15 +569,17 @@ void main() {
       await close(tester);
     });
 
-    for (final (String name, Size size) in <(String, Size)>[
-      ('外屏横向', _outerLandscape),
-      ('内屏横向', _innerLandscape),
-    ]) {
+    // 内屏横向非全屏时竖栏内侧还有信息面板，画面再让出窗口的三分之一。
+    for (final (String name, Size size, double panelWidth)
+        in <(String, Size, double)>[
+          ('外屏横向', _outerLandscape, 0),
+          ('内屏横向', _innerLandscape, 951 / 3),
+        ]) {
       testWidgets('$name · 横屏片源：非全屏时画面不进竖栏', (WidgetTester tester) async {
         await pumpPlayer(tester, size);
         await videoSize(tester, 1920, 1080);
-        expect(tester.getRect(video).right, size.width - _strip);
-        expect(panel, findsNothing);
+        expect(tester.getRect(video).right, size.width - _strip - panelWidth);
+        expect(panel, panelWidth > 0 ? findsOneWidget : findsNothing);
         await close(tester);
       });
     }
@@ -593,7 +600,7 @@ void main() {
       );
       expect(tester.getRect(video).right, 951 - _strip);
       await toggleFullscreen(tester);
-      expect(tester.getRect(video).right, 951 - _strip);
+      expect(tester.getRect(video).right, 951 - _strip - 951 / 3);
       expect(tester.state(video), same(state), reason: '只改留边，不重挂');
       await close(tester);
     });
@@ -652,7 +659,7 @@ void main() {
       const double left = (951 - 64) / 2;
       const double right = (951 + 64) / 2;
       expect(tester.getRect(video).right, left);
-      expect(tester.getRect(find.byType(GridView)).left, right);
+      expect(tester.getRect(panelColumn).left, right);
       for (final MapEntry<String, Rect> entry in targets(tester).entries) {
         final Rect r = entry.value;
         expect(
