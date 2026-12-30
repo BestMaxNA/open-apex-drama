@@ -87,7 +87,7 @@ class PlayerActionsSheet extends StatefulWidget {
   /// 手机竖屏时展示「竖屏控制栏」三档（issue #161），与设置页共用同一份偏好。
   final bool showPortraitControls;
 
-  /// 手机横屏时展示「横屏上下滑动」两档（issue #175），与设置页同一偏好。
+  /// 手机横屏时展示「横屏上下滑动」的档位（issue #175），与设置页同一偏好。
   final bool showLandscapeGesture;
 
   @override
@@ -157,7 +157,7 @@ class _PlayerActionsSheetState extends State<PlayerActionsSheet> {
     );
   }
 
-  /// 横屏上下滑动两档选择（issue #175）：与竖屏控制栏同一叠层选择模式，
+  /// 横屏上下滑动的档位选择（issue #175）：与竖屏控制栏同一叠层选择模式，
   /// 选完只关选择层，本层行值由 [landscapeVerticalGestureNotifier] 刷新。
   void _pickLandscapeGesture(BuildContext context) {
     showModalBottomSheet<void>(

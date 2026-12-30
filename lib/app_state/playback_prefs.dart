@@ -60,16 +60,23 @@ PortraitControlsMode portraitControlsModeFromName(String? name) {
   return kDefaultPortraitControlsMode;
 }
 
-/* 横屏上下滑动（issue #175）：同一根竖轴只能做一件事，二选一。
+/* 横屏上下滑动（issue #175）：同一根竖轴按起手位置分给不同的事。
  * - brightnessVolume：左半屏调亮度、右半屏调（播放器）音量。★默认★
+ * - brightnessEpisodeVolume：三段共存，左四分之一调亮度、右四分之一调
+ *   音量，中间一半跟手切集。
  * - swipeEpisode：沿用旧行为，上下滑跟手切集（issue #32）。
  * 只影响手机横屏；竖屏保持上下滑切集不变。仅本地偏好，不进 WebDAV 同步。
  */
-enum LandscapeVerticalGesture { brightnessVolume, swipeEpisode }
+enum LandscapeVerticalGesture {
+  brightnessVolume,
+  brightnessEpisodeVolume,
+  swipeEpisode,
+}
 
 extension LandscapeVerticalGestureLabel on LandscapeVerticalGesture {
   String get label => switch (this) {
     LandscapeVerticalGesture.brightnessVolume => '亮度/音量',
+    LandscapeVerticalGesture.brightnessEpisodeVolume => '亮度/切集/音量',
     LandscapeVerticalGesture.swipeEpisode => '上下切集',
   };
 }
@@ -77,6 +84,7 @@ extension LandscapeVerticalGestureLabel on LandscapeVerticalGesture {
 const List<LandscapeVerticalGesture> kLandscapeVerticalGestureOptions =
     <LandscapeVerticalGesture>[
       LandscapeVerticalGesture.brightnessVolume,
+      LandscapeVerticalGesture.brightnessEpisodeVolume,
       LandscapeVerticalGesture.swipeEpisode,
     ];
 

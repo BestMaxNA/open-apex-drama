@@ -58,6 +58,18 @@ class _Pose {
   Offset at(double fraction) =>
       Offset(stageWidth * fraction, tabletop ? 230 : size.height / 2);
 
+  /// 竖滑分段所依据的画面窗格宽度：内屏横向展平带信息面板时，画面窗格
+  /// 占窗口的 63%；半折时只到折痕；其余就是整窗。
+  double get zoneWidth => landscape &&
+          size.shortestSide >= 600 &&
+          hinge == HingeStatus.fullyOpen
+      ? size.width * 0.63
+      : stageWidth;
+
+  /// 竖滑分段里的一点：[fraction] 是在 [zoneWidth] 里的横向位置。
+  Offset atZone(double fraction) =>
+      Offset(zoneWidth * fraction, tabletop ? 230 : size.height / 2);
+
   @override
   String toString() => name;
 }
@@ -384,10 +396,14 @@ void main() {
 
   // ---- 探针：每个在给定姿态下做一件事，返回观察到的结果 ----
 
-  Future<String> swipeUp(WidgetTester tester, _Pose pose) async {
+  Future<String> swipeUp(
+    WidgetTester tester,
+    _Pose pose, {
+    Offset? from,
+  }) async {
     final TestGesture gesture = await drag(
       tester,
-      pose.at(0.3),
+      from ?? pose.at(0.3),
       const Offset(0, -300),
       release: false,
     );
@@ -406,6 +422,15 @@ void main() {
     landscapeVerticalGestureNotifier.value =
         LandscapeVerticalGesture.swipeEpisode;
     return swipeUp(tester, pose);
+  }
+
+  /// 「亮度/切集/音量」档下，从画面窗格的 [fraction] 处起手上滑。
+  Future<String> Function(WidgetTester, _Pose) swipeUpZones(double fraction) {
+    return (WidgetTester tester, _Pose pose) {
+      landscapeVerticalGestureNotifier.value =
+          LandscapeVerticalGesture.brightnessEpisodeVolume;
+      return swipeUp(tester, pose, from: pose.atZone(fraction));
+    };
   }
 
   Future<String> longPress(WidgetTester tester, Offset point) async {
@@ -629,6 +654,28 @@ void main() {
 
   testWidgets('竖滑（横屏偏好选上下切集）：所有姿态都能滑动切集', (WidgetTester tester) async {
     expectSame(await run(tester, '竖滑·横屏偏好=上下切集', swipeUpEpisodePref), '切到下一集');
+  });
+
+  testWidgets('竖滑（横屏偏好选亮度/切集/音量）：横向三段各管一件事，竖向仍切集', (
+    WidgetTester tester,
+  ) async {
+    expectByOrientation(
+      await run(tester, '竖滑·三段·左', swipeUpZones(0.1)),
+      portrait: '切到下一集',
+      landscape: '调亮度',
+    );
+    // 中间占一半：0.3 与 0.7 都还在切集段里。
+    for (final double fraction in <double>[0.3, 0.5, 0.7]) {
+      expectSame(
+        await run(tester, '竖滑·三段·中 $fraction', swipeUpZones(fraction)),
+        '切到下一集',
+      );
+    }
+    expectByOrientation(
+      await run(tester, '竖滑·三段·右', swipeUpZones(0.88)),
+      portrait: '切到下一集',
+      landscape: '调音量',
+    );
   });
 
   testWidgets('长按画面侧边：临时倍速', (WidgetTester tester) async {

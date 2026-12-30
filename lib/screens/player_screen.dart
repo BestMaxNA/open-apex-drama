@@ -4296,16 +4296,28 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return done.future;
   }
 
-  /// 当前竖滑是否走「左亮度 / 右音量」（issue #175）：只在手机横屏且
-  /// 偏好为亮度/音量时成立；竖屏与「上下切集」偏好都走旧切集手势。
+  /// 当前竖滑是否可能调亮度 / 音量（issue #175）：只在手机横屏且偏好带
+  /// 亮度/音量时成立；竖屏与「上下切集」偏好都走旧切集手势。
   /// 投屏中本地播放器只是被暂停，调本地音量没有意义，同样保留切集
   /// 手势（切集入口本身会先停投屏，与其他本地播放入口同一规则）。
   bool get _landscapeAdjustActive =>
       _isMobilePlatform &&
       _isWideLayout &&
       _cast == null &&
-      landscapeVerticalGestureNotifier.value ==
-          LandscapeVerticalGesture.brightnessVolume;
+      landscapeVerticalGestureNotifier.value !=
+          LandscapeVerticalGesture.swipeEpisode;
+
+  /// 这次竖滑起手落在哪一段。「亮度/音量」档左右对半，没有切集段；
+  /// 「亮度/切集/音量」档两侧各四分之一，中间一半留给切集。
+  LandscapeGestureZone _landscapeZoneAt(double x, double width) {
+    if (landscapeVerticalGestureNotifier.value ==
+        LandscapeVerticalGesture.brightnessEpisodeVolume) {
+      return landscapeGestureZone(x, width);
+    }
+    return adjustZoneIsBrightness(x, width)
+        ? LandscapeGestureZone.brightness
+        : LandscapeGestureZone.volume;
+  }
 
   /// 跟手切集的行程：画面区域的高度。立放时画面只占折痕以上，过渡封面
   /// 也只在那半屏里滑；其余情况就是窗口高度。
@@ -4323,15 +4335,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _adjustDragging = false;
       return;
     }
+    // 按画面窗格的宽度分段：分栏时窗格只占窗口的一部分，按整窗算右侧
+    // 永远滑不到音量。分栏时画面用满窗格，中线就是画面的正中。
+    final LandscapeGestureZone zone = _landscapeZoneAt(
+      details.localPosition.dx,
+      _stageLayout.stage.width,
+    );
+    if (zone == LandscapeGestureZone.episode) {
+      // 中间段：不调节，后续位移走切集手势。
+      _adjustDragging = false;
+      return;
+    }
     _adjustHideTimer?.cancel();
     _adjustToken++;
     _adjustDragging = true;
     _adjustStartReady = false;
     _adjustDy = 0;
-    // 按画面窗格的宽度分左右：分栏时窗格只占窗口的一部分，按整窗算右半
-    // 永远滑不到音量。分栏时画面用满窗格，中线就是画面的正中。
-    final double width = _stageLayout.stage.width;
-    _adjustBrightness = adjustZoneIsBrightness(details.localPosition.dx, width);
+    _adjustBrightness = zone == LandscapeGestureZone.brightness;
     if (_adjustBrightness) {
       _beginAdjustBrightness();
     } else if (_systemVolume) {
@@ -7121,6 +7141,23 @@ int swipeCommitDirection({
 @visibleForTesting
 bool adjustZoneIsBrightness(double x, double width) =>
     width <= 0 || x < width / 2;
+
+/// 横屏竖滑起手位置对应的动作。
+enum LandscapeGestureZone { brightness, episode, volume }
+
+/// 「亮度/切集/音量」档的三段分区：左四分之一调亮度，右四分之一调音量，
+/// 中间一半切集。切集最常用，占的地方最大；亮度、音量靠两侧边缘，拇指
+/// 贴边就能够到。宽度未知时归亮度侧，与 [adjustZoneIsBrightness] 一致。
+@visibleForTesting
+LandscapeGestureZone landscapeGestureZone(double x, double width) {
+  if (width <= 0 || x < width / 4) {
+    return LandscapeGestureZone.brightness;
+  }
+  if (x >= width * 3 / 4) {
+    return LandscapeGestureZone.volume;
+  }
+  return LandscapeGestureZone.episode;
+}
 
 /// 竖滑位移换算到 0..1：上滑（dy 为负）增大、下滑减小，整屏高位移
 /// 走满全值域；起点与结果都钳制在 0..1。
