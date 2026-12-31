@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'app_icon_button.dart';
 import 'duo_layout.dart';
 
 class PageHeader extends StatelessWidget {
@@ -33,20 +34,32 @@ class PageHeader extends StatelessWidget {
             if (showBack && !backInStrip)
               Positioned(
                 left: 8,
-                child: IconButton(
-                  tooltip: '返回',
-                  onPressed: onBack ?? () => Navigator.of(context).maybePop(),
-                  icon: Icon(
-                    Icons.arrow_back_ios_new_rounded,
-                    size: 19,
-                    color: colors.textPrimary,
-                  ),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 44,
-                    height: 44,
-                  ),
-                ),
+                // iPhone Duo 上返回键带圆面，与竖栏里的那一枚一致；其它设备
+                // 仍是原来的裸箭头。
+                child: isIPhoneDuo(context)
+                    ? AppIconButton(
+                        icon: Icons.arrow_back_ios_new_rounded,
+                        tooltip: '返回',
+                        onPressed:
+                            onBack ?? () => Navigator.of(context).maybePop(),
+                        size: 44,
+                        iconSize: 19,
+                      )
+                    : IconButton(
+                        tooltip: '返回',
+                        onPressed:
+                            onBack ?? () => Navigator.of(context).maybePop(),
+                        icon: Icon(
+                          Icons.arrow_back_ios_new_rounded,
+                          size: 19,
+                          color: colors.textPrimary,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 44,
+                          height: 44,
+                        ),
+                      ),
               ),
             Container(
               alignment: backInStrip ? Alignment.centerLeft : Alignment.center,

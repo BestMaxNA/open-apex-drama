@@ -496,6 +496,33 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('返回键：iPhone Duo 带圆面，普通 iPhone 仍是原来的裸箭头', (
+    WidgetTester tester,
+  ) async {
+    Finder face() => find.descendant(
+      of: find.byTooltip('返回'),
+      matching: find.byWidgetPredicate(
+        (Widget w) => w is Material && w.shape is CircleBorder,
+      ),
+    );
+    await pumpPlayer(tester, _outerPortrait);
+    await setFold(tester, HingeStatus.closed, size: _outerPortrait);
+    expect(find.byTooltip('返回'), findsOneWidget);
+    expect(face(), findsOneWidget);
+    await close(tester);
+
+    orientationPolicy.debugReset();
+    await pumpPlayer(tester, const Size(402, 874), strip: false);
+    expect(find.byTooltip('返回'), findsOneWidget);
+    expect(face(), findsNothing);
+    final IconButton back = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.arrow_back_ios_new_rounded),
+    );
+    expect((back.icon as Icon).size, 20);
+    expect((back.icon as Icon).color, Colors.white);
+    await close(tester);
+  });
+
   testWidgets('普通 iPhone（没有竖栏和铰链）全屏仍放开两个横屏方向', (WidgetTester tester) async {
     await pumpPlayer(tester, const Size(402, 874), strip: false);
     // 全屏会锁横屏，窗口跟着转。
